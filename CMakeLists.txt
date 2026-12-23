@@ -35,6 +35,7 @@ add_library(switchine_core STATIC
   src/core/motion_fusion.cpp
   src/core/rumble_gate.cpp
   src/core/settings.cpp
+  src/core/shortcuts.cpp
   src/core/video_mode.cpp
   src/console/console_link.cpp
   src/console/firmware.cpp
@@ -49,8 +50,11 @@ add_library(switchine_adapter STATIC
 target_link_libraries(switchine_adapter PUBLIC switchine_core PRIVATE switchine_warnings nlohmann_json::nlohmann_json)
 
 if (NOT SWITCHINE_CORE_ONLY)
+include(cmake/Embed.cmake)
+switchine_embed(${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf switchine_font ${CMAKE_BINARY_DIR}/font.cpp)
 add_executable(switchine WIN32
-  src/app/audio.cpp src/app/input.cpp src/app/main.cpp src/app/ui.cpp src/app/video.cpp
+  ${CMAKE_BINARY_DIR}/font.cpp
+  src/app/audio.cpp src/app/config.cpp src/app/input.cpp src/app/main.cpp src/app/ui.cpp src/app/video.cpp
 )
 if (MSVC)
   target_sources(switchine PRIVATE packaging/windows/switchine.manifest)

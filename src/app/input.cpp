@@ -207,6 +207,7 @@ void Input::run() {
       std::optional<PadState> state;
       SDL_JoystickID next = 0;
       for (const auto& [id, pad] : pads_) {
+        if (!settings_.pads) break;
         if (!settings_.controller.empty() && pad.name != settings_.controller) continue;
         const PadState s = read(pad);
         // Automatic: the one last played with.

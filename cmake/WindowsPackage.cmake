@@ -14,6 +14,7 @@ foreach(_entry
     "BTstack|${btstack_SOURCE_DIR}/LICENSE"
     "SDL|${SDL3_SOURCE_DIR}/LICENSE.txt"
     "Dear ImGui|${imgui_SOURCE_DIR}/LICENSE.txt"
+    "Roboto font, Copyright Google|${CMAKE_CURRENT_SOURCE_DIR}/licenses/Apache-2.0.txt"
     "nlohmann/json|${json_SOURCE_DIR}/LICENSE.MIT"
     "Realtek firmware|${CMAKE_BINARY_DIR}/firmware/LICENCE.rtlwifi_firmware.txt")
   string(REPLACE "|" ";" _parts "${_entry}")

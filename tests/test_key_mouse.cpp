@@ -1,29 +1,54 @@
 #include "core/key_mouse.h"
 #include "core/settings.h"
+#include "core/shortcuts.h"
 
 #include <doctest.h>
 #include <switch2con.h>
 
 #include <cmath>
+#include <fstream>
 #include <set>
 
 using namespace switchine;
 
 namespace {
-constexpr int kW = 26, kS = 22, kD = 7, kSpace = 44;
+constexpr int kW = 26, kS = 22, kD = 7, kSpace = 44, kX = 27, kShift = 225;
 }
 
 TEST_CASE("each action has a key of its own by default") {
   const auto keys = default_bindings();
-  CHECK(std::set<int>(keys.begin(), keys.end()).size() == keys.size());
+  std::set<int> used;
+  for (const int key : keys) {
+    if (key) CHECK(used.insert(key).second);
+    CHECK_FALSE(reserved_key(key));
+  }
   std::set<std::string> ids;
   for (int i = 0; i < kActionCount; ++i) ids.insert(action_id(static_cast<Action>(i)));
   CHECK(ids.size() == static_cast<std::size_t>(kActionCount));
 }
 
+TEST_CASE("a key given to another action leaves the one it had") {
+  auto keys = default_bindings();
+  const auto of = [&](Action a) { return keys[static_cast<int>(a)]; };
+  rebind(keys, Action::A, kX);
+  CHECK(of(Action::A) == kX);
+  CHECK(of(Action::B) == 0);
+  rebind(keys, Action::A, kX);
+  CHECK(of(Action::A) == kX);
+  rebind(keys, Action::X, 0);
+  CHECK(of(Action::X) == 0);
+  CHECK(of(Action::B) == 0);
+  const auto before = keys;
+  rebind(keys, Action::Y, kCodeCount);
+  rebind(keys, Action::Y, -1);
+  CHECK(keys == before);
+}
+
 TEST_CASE("keys and mouse buttons press the console's") {
   KeyMouse km;
   KeyMouseOptions o;
+  rebind(o.bindings, Action::B, kSpace);
+  rebind(o.bindings, Action::ZR, kMouseCode + 1);
   km.key(kSpace, true);
   km.key(kMouseCode + 1, true);
   CHECK(km.sample(o, 0).buttons == (S2C_BTN_B | S2C_BTN_ZR));
@@ -49,6 +74,42 @@ TEST_CASE("direction keys tilt the stick, opposite ones cancel") {
   km.key(kS, true);
   CHECK(km.sample(o, 3).ly == 0);
   CHECK(km.sample(o, 4).lx == 100);
+}
+
+TEST_CASE("the modifier tilts the stick part of the way") {
+  KeyMouse km;
+  KeyMouseOptions o;
+  km.key(kW, true);
+  km.key(kShift, true);
+  CHECK(km.sample(o, 0).ly == 50);
+  o.modifier_range = 0.25f;
+  CHECK(km.sample(o, 1).ly == 25);
+  km.key(kShift, false);
+  CHECK(km.sample(o, 2).ly == 100);
+  km.key(12, true);  // right stick up: its modifier has no key, so nothing holds it
+  CHECK(km.sample(o, 3).ry == 100);
+}
+
+TEST_CASE("shortcuts are found, and yield to keys the game was given") {
+  auto keys = default_bindings();
+  constexpr int kP = 19, kF9 = 66, kF11 = 68, kEsc = 41, kEnter = 40, kEquals = 46;
+  CHECK(find_shortcut(kF11, false, false, &keys) == Shortcut::Fullscreen);
+  CHECK(find_shortcut(kEnter, false, true, &keys) == Shortcut::Fullscreen);
+  CHECK(find_shortcut(kEnter, false, false, &keys) == Shortcut::None);
+  CHECK(find_shortcut(kP, true, false, &keys) == Shortcut::Screenshot);
+  CHECK(find_shortcut(kP, false, false, &keys) == Shortcut::None);
+  CHECK(find_shortcut(kEsc, false, false, &keys) == Shortcut::ExitFullscreen);
+  CHECK(find_shortcut(kEquals, false, false, &keys) == Shortcut::VolumeUp);
+  rebind(keys, Action::A, kEsc);
+  rebind(keys, Action::B, kEquals);
+  CHECK(find_shortcut(kEsc, false, false, &keys) == Shortcut::None);
+  CHECK(find_shortcut(kEquals, false, false, &keys) == Shortcut::None);
+  CHECK(find_shortcut(kEquals, false, false, nullptr) == Shortcut::VolumeUp);
+  rebind(keys, Action::X, 224);  // Ctrl plays: Ctrl+P must not take a picture, but the mouse can still be freed
+  CHECK(find_shortcut(kP, true, false, &keys) == Shortcut::None);
+  CHECK(find_shortcut(kF9, true, false, &keys) == Shortcut::Mouse);
+  CHECK(reserved_key(kF11));
+  CHECK_FALSE(reserved_key(kF9));
 }
 
 TEST_CASE("the mouse tilts the right stick while it moves") {
@@ -118,5 +179,9 @@ TEST_CASE("changed keys are kept, impossible ones are not taken") {
   s.key_mouse.bindings[static_cast<int>(Action::A)] = 99999;
   REQUIRE(save_settings(file, s));
   CHECK(load_settings(file, warning).key_mouse.bindings == default_bindings());
+  // The first version's keys are not taken over.
+  std::ofstream(file) << R"({"keys": {"a": 8}, "volume": 0.5})";
+  CHECK(load_settings(file, warning).key_mouse.bindings == default_bindings());
+  CHECK(load_settings(file, warning).volume == 0.5f);
   std::filesystem::remove_all(file.parent_path());
 }

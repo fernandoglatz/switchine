@@ -49,6 +49,7 @@ Settings load_settings(const fs::path& file, std::string& warning) {
   read(j, "videoMode", s.video_mode);
   read(j, "audioInput", s.audio_input);
   read(j, "volume", s.volume, 0, 1);
+  read(j, "muted", s.muted);
   read(j, "controller", s.controller);
   std::string layout;
   read(j, "buttonLayout", layout);
@@ -56,13 +57,19 @@ Settings load_settings(const fs::path& file, std::string& warning) {
   read(j, "deadZone", s.mapping.dead_zone, 0, 0.5f);
   read(j, "triggerThreshold", s.mapping.trigger_threshold, 0.05f, 0.95f);
   read(j, "buttonCombinations", s.mapping.combos);
+  read(j, "controllers", s.pads);
   read(j, "keyboard", s.keyboard);
   std::string mouse;
   read(j, "mouse", mouse);
   s.key_mouse.mouse = mouse == "off" ? MouseMode::Off : mouse == "motion" ? MouseMode::Motion : MouseMode::RightStick;
   read(j, "mouseSensitivity", s.key_mouse.sensitivity, 0.1f, 5);
   read(j, "mouseInvertY", s.key_mouse.invert_y);
-  if (const auto keys = j.find("keys"); keys != j.end() && keys->is_object()) {
+  read(j, "modifierRange", s.key_mouse.modifier_range, 0.05f, 1);
+  // Version 1 had other keys to start with, and wrote them all down: its keys
+  // would hide the ones of today.
+  float version = 1;
+  read(j, "version", version, 1, 1000);
+  if (const auto keys = j.find("keys"); version >= 2 && keys != j.end() && keys->is_object()) {
     for (int i = 0; i < kActionCount; ++i) {
       const auto it = keys->find(action_id(static_cast<Action>(i)));
       if (it != keys->end() && it->is_number_integer()) {
@@ -75,6 +82,7 @@ Settings load_settings(const fs::path& file, std::string& warning) {
   read(j, "motion", s.motion);
   read(j, "fullscreen", s.fullscreen);
   read(j, "verticalSync", s.vsync);
+  read(j, "statusBar", s.status_bar);
   read(j, "connectAtStart", s.connect_at_start);
   return s;
 }
@@ -84,24 +92,29 @@ bool save_settings(const fs::path& file, const Settings& s) {
   for (int i = 0; i < kActionCount; ++i) keys[action_id(static_cast<Action>(i))] = s.key_mouse.bindings[i];
   const MouseMode mode = s.key_mouse.mouse;
   const json j{
+      {"version", 2},
       {"camera", s.camera},
       {"videoMode", s.video_mode},
       {"audioInput", s.audio_input},
       {"volume", s.volume},
+      {"muted", s.muted},
       {"controller", s.controller},
       {"buttonLayout", s.mapping.layout == ButtonLayout::Label ? "label" : "position"},
       {"deadZone", s.mapping.dead_zone},
       {"triggerThreshold", s.mapping.trigger_threshold},
       {"buttonCombinations", s.mapping.combos},
+      {"controllers", s.pads},
       {"keyboard", s.keyboard},
       {"mouse", mode == MouseMode::Off ? "off" : mode == MouseMode::Motion ? "motion" : "stick"},
       {"mouseSensitivity", s.key_mouse.sensitivity},
       {"mouseInvertY", s.key_mouse.invert_y},
+      {"modifierRange", s.key_mouse.modifier_range},
       {"keys", keys},
       {"rumble", s.rumble},
       {"motion", s.motion},
       {"fullscreen", s.fullscreen},
       {"verticalSync", s.vsync},
+      {"statusBar", s.status_bar},
       {"connectAtStart", s.connect_at_start},
   };
   std::error_code ec;

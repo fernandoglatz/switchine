@@ -199,6 +199,10 @@ TEST_CASE("settings survive a round trip") {
   s.mapping.layout = ButtonLayout::Label;
   s.mapping.combos = true;
   s.motion = false;
+  s.status_bar = false;
+  s.muted = true;
+  s.pads = false;
+  s.key_mouse.modifier_range = 0.75f;
   REQUIRE(save_settings(file, s));
   std::string warning;
   const Settings r = load_settings(file, warning);
@@ -208,6 +212,10 @@ TEST_CASE("settings survive a round trip") {
   CHECK(r.mapping.layout == ButtonLayout::Label);
   CHECK(r.mapping.combos);
   CHECK_FALSE(r.motion);
+  CHECK_FALSE(r.status_bar);
+  CHECK(r.muted);
+  CHECK_FALSE(r.pads);
+  CHECK(r.key_mouse.modifier_range == 0.75f);
 }
 
 TEST_CASE("damaged settings give the defaults, and the file is kept") {

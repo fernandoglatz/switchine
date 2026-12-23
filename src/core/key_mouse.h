@@ -14,6 +14,7 @@ enum class Action {
   Up, Down, Left, Right,
   LeftUp, LeftDown, LeftLeft, LeftRight,
   RightUp, RightDown, RightLeft, RightRight,
+  LeftModifier, RightModifier,  ///< held, the stick's keys tilt it part of the way
   Count
 };
 constexpr int kActionCount = static_cast<int>(Action::Count);
@@ -28,6 +29,9 @@ const char* action_id(Action action);    ///< for the settings file
 
 using KeyBindings = std::array<int, kActionCount>;
 KeyBindings default_bindings();
+/// Gives @p action a key, 0 for none. A key does one thing: it is taken from
+/// what it did before.
+void rebind(KeyBindings& bindings, Action action, int code);
 
 enum class MouseMode { Off, RightStick, Motion };
 
@@ -36,6 +40,7 @@ struct KeyMouseOptions {
   MouseMode mouse = MouseMode::RightStick;
   float sensitivity = 1.0f;
   bool invert_y = false;
+  float modifier_range = 0.5f;
 };
 
 /// The keyboard and the mouse as a controller.

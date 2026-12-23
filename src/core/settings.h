@@ -14,14 +14,17 @@ struct Settings {
   std::string video_mode;
   std::string audio_input;
   float volume = 1.0f;
+  bool muted = false;
   std::string controller;
   MappingOptions mapping;
+  bool pads = true;
   bool keyboard = true;
   KeyMouseOptions key_mouse;
   bool rumble = true;
   bool motion = true;
   bool fullscreen = false;
   bool vsync = false;
+  bool status_bar = true;
   bool connect_at_start = true;
 };
 

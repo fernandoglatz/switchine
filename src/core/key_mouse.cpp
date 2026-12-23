@@ -17,28 +17,28 @@ struct ActionInfo {
   int key;
 };
 
-constexpr int kMouseLeft = kMouseCode + 1, kMouseMiddle = kMouseCode + 2, kMouseRight = kMouseCode + 3,
-              kMouseSide1 = kMouseCode + 4, kMouseSide2 = kMouseCode + 5;
+constexpr int kMouseSide1 = kMouseCode + 4, kMouseSide2 = kMouseCode + 5;
 
-// In the order of Action. The keys are USB HID numbers.
+// In the order of Action. The keys are USB HID numbers, the same as Eden's
+// where it has one.
 constexpr ActionInfo kActions[] = {
-    {"A", "a", S2C_BTN_A, 8},                                       // E
-    {"B", "b", S2C_BTN_B, 44},                                      // Space
-    {"X", "x", S2C_BTN_X, 21},                                      // R
-    {"Y", "y", S2C_BTN_Y, 9},                                       // F
+    {"A", "a", S2C_BTN_A, 6},                                       // C
+    {"B", "b", S2C_BTN_B, 27},                                      // X
+    {"X", "x", S2C_BTN_X, 25},                                      // V
+    {"Y", "y", S2C_BTN_Y, 29},                                      // Z
     {"L", "l", S2C_BTN_L, 20},                                      // Q
-    {"R", "r", S2C_BTN_R, 225},                                     // Left Shift
-    {"ZL", "zl", S2C_BTN_ZL, kMouseRight},
-    {"ZR", "zr", S2C_BTN_ZR, kMouseLeft},
-    {"+", "plus", S2C_BTN_PLUS, 40},                                // Enter
-    {"-", "minus", S2C_BTN_MINUS, 43},                              // Tab
-    {"HOME", "home", S2C_BTN_HOME, 11},                             // H
+    {"R", "r", S2C_BTN_R, 8},                                       // E
+    {"ZL", "zl", S2C_BTN_ZL, 21},                                   // R
+    {"ZR", "zr", S2C_BTN_ZR, 23},                                   // T
+    {"Plus", "plus", S2C_BTN_PLUS, 16},                             // M
+    {"Minus", "minus", S2C_BTN_MINUS, 17},                          // N
+    {"Home", "home", S2C_BTN_HOME, 11},                             // H
     {"Capture", "capture", S2C_BTN_CAPTURE, 19},                    // P
-    {"C (GameChat)", "c", S2C_BTN_C, 6},                            // C
+    {"C (GameChat)", "c", S2C_BTN_C, 5},                            // B
     {"GL", "gl", S2C_BTN_GL, kMouseSide1},
     {"GR", "gr", S2C_BTN_GR, kMouseSide2},
-    {"Left stick press", "leftStick", S2C_BTN_L_STICK_PRESS, 224},  // Left Ctrl
-    {"Right stick press", "rightStick", S2C_BTN_R_STICK_PRESS, kMouseMiddle},
+    {"Left stick press", "leftStick", S2C_BTN_L_STICK_PRESS, 9},    // F
+    {"Right stick press", "rightStick", S2C_BTN_R_STICK_PRESS, 10}, // G
     {"D-pad up", "up", S2C_BTN_DPAD_UP, 82},
     {"D-pad down", "down", S2C_BTN_DPAD_DOWN, 81},
     {"D-pad left", "left", S2C_BTN_DPAD_LEFT, 80},
@@ -51,6 +51,8 @@ constexpr ActionInfo kActions[] = {
     {"Right stick down", "rightStickDown", 0, 14},                  // K
     {"Right stick left", "rightStickLeft", 0, 13},                  // J
     {"Right stick right", "rightStickRight", 0, 15},                // L
+    {"Left stick modifier", "leftStickModifier", 0, 225},           // Left Shift
+    {"Right stick modifier", "rightStickModifier", 0, 0},
 };
 static_assert(std::size(kActions) == kActionCount);
 
@@ -71,6 +73,12 @@ KeyBindings default_bindings() {
   return out;
 }
 
+void rebind(KeyBindings& bindings, Action action, int code) {
+  if (code < 0 || code >= kCodeCount) return;
+  if (code) std::replace(bindings.begin(), bindings.end(), code, 0);
+  bindings[static_cast<int>(action)] = code;
+}
+
 void KeyMouse::key(int code, bool down) {
   if (code > 0 && code < kCodeCount) down_[code] = down;
 }
@@ -89,20 +97,24 @@ void KeyMouse::release_all() {
 
 ConsoleInput KeyMouse::sample(const KeyMouseOptions& options, std::int64_t now_ms) {
   ConsoleInput out;
-  const auto held = [&](Action a) { return down_[options.bindings[static_cast<int>(a)]]; };
+  const auto held = [&](Action a) { return down_[options.bindings[static_cast<int>(a)]]; };  // 0 is never down
   for (int i = 0; i < kActionCount; ++i) {
     if (kActions[i].button && down_[options.bindings[i]]) out.buttons |= kActions[i].button;
   }
-  const auto stick = [&](Action up, Action down, Action left, Action right, int& x, int& y) {
+  const auto stick = [&](Action up, Action down, Action left, Action right, Action modifier, int& x, int& y) {
     x = (held(right) - held(left)) * 100;
     y = (held(up) - held(down)) * 100;
     if (x && y) {  // a diagonal is no longer than the rest
       x = x * 71 / 100;
       y = y * 71 / 100;
     }
+    if (held(modifier)) {
+      x = static_cast<int>(std::lround(static_cast<float>(x) * options.modifier_range));
+      y = static_cast<int>(std::lround(static_cast<float>(y) * options.modifier_range));
+    }
   };
-  stick(Action::LeftUp, Action::LeftDown, Action::LeftLeft, Action::LeftRight, out.lx, out.ly);
-  stick(Action::RightUp, Action::RightDown, Action::RightLeft, Action::RightRight, out.rx, out.ry);
+  stick(Action::LeftUp, Action::LeftDown, Action::LeftLeft, Action::LeftRight, Action::LeftModifier, out.lx, out.ly);
+  stick(Action::RightUp, Action::RightDown, Action::RightLeft, Action::RightRight, Action::RightModifier, out.rx, out.ry);
 
   const float elapsed = static_cast<float>(std::clamp<std::int64_t>(now_ms - sampled_ms_, 1, 50));
   sampled_ms_ = now_ms;

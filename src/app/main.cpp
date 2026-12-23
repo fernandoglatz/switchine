@@ -12,10 +12,15 @@
 #include <imgui_impl_sdlrenderer3.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <future>
 #include <string>
 #include <utility>
+
+extern const unsigned char switchine_font[];
+extern const unsigned int switchine_font_size;
 
 using namespace switchine;
 namespace fs = std::filesystem;
@@ -58,10 +63,10 @@ class Picture {
     SDL_UpdateTexture(texture_, nullptr, frame->pixels, frame->pitch);
   }
 
-  void draw(float top) const {
+  void draw(float top, float bottom) const {
     int width = 0, height = 0;
     if (!texture_ || !SDL_GetRenderOutputSize(renderer_, &width, &height)) return;
-    const float room = static_cast<float>(height) - top;
+    const float room = static_cast<float>(height) - top - bottom;
     const float scale = std::min(static_cast<float>(width) / static_cast<float>(texture_->w),
         room / static_cast<float>(texture_->h));
     SDL_FRect to;
@@ -78,6 +83,43 @@ class Picture {
   SDL_Colorspace colors_ = SDL_COLORSPACE_UNKNOWN;
 };
 
+void open_folder(const fs::path& folder) {
+  std::error_code ec;
+  fs::create_directories(folder, ec);
+  const auto text = folder.generic_u8string();
+  std::string url = text.starts_with(u8'/') ? "file://" : "file:///";
+  for (const char8_t c : text) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (SDL_isalnum(byte) || (byte && SDL_strchr("/:-_.~", byte))) {
+      url += static_cast<char>(byte);
+    } else {
+      char escaped[4];
+      SDL_snprintf(escaped, sizeof(escaped), "%%%02X", byte);
+      url += escaped;
+    }
+  }
+  SDL_OpenURL(url.c_str());
+}
+
+/// Returns what to tell the person.
+std::string save_screenshot(Surface picture, fs::path folder) {
+  std::error_code ec;
+  fs::create_directories(folder, ec);
+  SDL_Time time = 0;
+  SDL_DateTime t{};
+  SDL_GetCurrentTime(&time);
+  SDL_TimeToDateTime(time, &t, true);
+  char name[64];
+  SDL_snprintf(name, sizeof(name), "switchine_%04d-%02d-%02d_%02d-%02d-%02d-%03d.png", t.year, t.month, t.day, t.hour,
+      t.minute, t.second, t.nanosecond / 1000000);
+  const Surface rgb(picture ? SDL_ConvertSurface(picture.get(), SDL_PIXELFORMAT_RGB24) : nullptr);
+  const auto file = (folder / name).u8string();
+  if (!rgb || !SDL_SavePNG(rgb.get(), reinterpret_cast<const char*>(file.c_str()))) {
+    return std::string("The screenshot could not be saved: ") + SDL_GetError();
+  }
+  return std::string("Saved ") + name;
+}
+
 void run(SDL_Window* window, SDL_Renderer* renderer, const Arguments& arguments) {
   fs::path data;
   if (!arguments.data.empty()) {
@@ -91,6 +133,9 @@ void run(SDL_Window* window, SDL_Renderer* renderer, const Arguments& arguments)
   const fs::path settings_file = data / "settings.json";
   std::string warning;
   Settings settings = load_settings(settings_file, warning);
+
+  const char* pictures = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
+  const fs::path screenshots = pictures && arguments.data.empty() ? from_utf8(pictures) / "Switchine" : data / "screenshots";
 
   const char* base = SDL_GetBasePath();
   BackendPaths paths;
@@ -111,7 +156,7 @@ void run(SDL_Window* window, SDL_Renderer* renderer, const Arguments& arguments)
     SDL_SetWindowFullscreen(window, settings.fullscreen);
     SDL_SetRenderVSync(renderer, settings.vsync ? 1 : 0);
     video.select(settings.camera, settings.video_mode);
-    audio.set_volume(settings.volume);
+    audio.set_volume(settings.muted ? 0 : settings.volume);
     audio.update(settings.audio_input, sound_for);
     input.configure(settings);
   };
@@ -122,13 +167,15 @@ void run(SDL_Window* window, SDL_Renderer* renderer, const Arguments& arguments)
     if (held == ui.mouse_held) return;
     ui.mouse_held = held;
     SDL_SetWindowRelativeMouseMode(window, held);
-    SDL_SetWindowTitle(window, held ? "Switchine - F10 gives the mouse back" : "Switchine");
+    SDL_SetWindowTitle(window, held ? "Switchine - Ctrl+F9 gives the mouse back" : "Switchine");
     input.hold_mouse(held);
   };
 
   ImGuiIO& io = ImGui::GetIO();
   Uint64 drawn = 0, mouse_moved = 0, save_at = 0;
   bool sound_changed = false;
+  Surface shown;
+  std::future<std::string> screenshot;
   while (!ui.quit) {
     SDL_Event event;
     bool some = SDL_WaitEventTimeout(&event, 8);
@@ -138,21 +185,29 @@ void run(SDL_Window* window, SDL_Renderer* renderer, const Arguments& arguments)
       if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) ui.quit = true;
       if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) hold_mouse(false);
       if (event.type == SDL_EVENT_AUDIO_DEVICE_ADDED || event.type == SDL_EVENT_AUDIO_DEVICE_REMOVED) sound_changed = true;
+      if (event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+        // The system can do it as well: the menu has to tell the truth.
+        settings.fullscreen = event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+        if (settings.fullscreen) {
+          ui.message = "F11 or Esc leaves fullscreen";
+          ui.message_until = SDL_GetTicks() + 3000;
+        }
+        save_at = SDL_GetTicks() + 500;
+      }
       if (event.type == SDL_EVENT_MOUSE_MOTION) mouse_moved = SDL_GetTicks();
       if (ui.bind(event)) continue;
 
-      if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
-        if (event.key.scancode == SDL_SCANCODE_F11) {
-          settings.fullscreen = !settings.fullscreen;
-          ui.changed = true;
-          continue;
-        }
-        if (event.key.scancode == SDL_SCANCODE_F10) {
-          hold_mouse(!ui.mouse_held && settings.keyboard);
-          continue;
-        }
-        if (event.key.scancode == SDL_SCANCODE_F9) {
-          input.recenter();
+      if (event.type == SDL_EVENT_KEY_DOWN) {
+        const Shortcut shortcut = find_shortcut(event.key.scancode, (event.key.mod & SDL_KMOD_CTRL) != 0,
+            (event.key.mod & SDL_KMOD_ALT) != 0, settings.keyboard ? &settings.key_mouse.bindings : nullptr);
+        // The Configure window works on a copy, which must not go stale under it.
+        const bool window_open = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        const bool volume = shortcut == Shortcut::VolumeDown || shortcut == Shortcut::VolumeUp;
+        const bool wanted = shortcut != Shortcut::None && !window_open && (!event.key.repeat || volume)
+            && (shortcut != Shortcut::ExitFullscreen || settings.fullscreen);
+        if (wanted) {
+          if (shortcut == Shortcut::Mouse) hold_mouse(!ui.mouse_held && settings.keyboard);
+          else ui.perform(shortcut);
           continue;
         }
       }
@@ -168,10 +223,14 @@ void run(SDL_Window* window, SDL_Renderer* renderer, const Arguments& arguments)
     }
     if (!settings.keyboard) hold_mouse(false);
 
-    const Surface frame = video.take();
-    if (frame) picture.show(frame.get());
+    Surface frame = video.take();
+    const bool fresh = frame != nullptr;
+    if (fresh) {
+      picture.show(frame.get());
+      shown = std::move(frame);  // kept for a screenshot
+    }
     const Uint64 now = SDL_GetTicks();
-    if (!frame && now - drawn < 25) continue;
+    if (!fresh && now - drawn < 25) continue;
     drawn = now;
 
     const VideoStatus status = video.status();
@@ -185,19 +244,37 @@ void run(SDL_Window* window, SDL_Renderer* renderer, const Arguments& arguments)
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-    const bool menu = !ui.mouse_held && (!settings.fullscreen || popup || now - mouse_moved < 2500);
-    ui.draw(menu);
-    if (settings.fullscreen && !menu) ImGui::SetMouseCursor(ImGuiMouseCursor_None);
-    const float bar = !settings.fullscreen && !ui.mouse_held ? ImGui::GetFrameHeight() : 0;
+    const bool bars = !settings.fullscreen || (!ui.mouse_held && (popup || now - mouse_moved < 2500));
+    ui.draw(bars);
+    if (settings.fullscreen && !bars) ImGui::SetMouseCursor(ImGuiMouseCursor_None);
+    const float bar = settings.fullscreen ? 0 : ImGui::GetFrameHeight() * io.DisplayFramebufferScale.y;
     ImGui::Render();
     SDL_SetRenderScale(renderer, 1, 1);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
-    if (status.state == VideoState::Playing) picture.draw(bar * io.DisplayFramebufferScale.y);
+    if (status.state == VideoState::Playing) picture.draw(bar, settings.status_bar ? bar : 0);
     SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
     SDL_RenderPresent(renderer);
 
+    if (std::exchange(ui.take_mouse, false)) hold_mouse(true);
+    if (std::exchange(ui.open_folder, false)) open_folder(data);
+    if (std::exchange(ui.open_screenshots, false)) open_folder(screenshots);
+    if (const int height = std::exchange(ui.picture_height, 0)) {
+      const float bars_height = ImGui::GetFrameHeight() * (settings.status_bar ? 2 : 1);
+      const float density = SDL_GetWindowPixelDensity(window);
+      SDL_RestoreWindow(window);
+      SDL_SetWindowSize(window, static_cast<int>(static_cast<float>(height * 16 / 9) / density),
+          static_cast<int>(static_cast<float>(height) / density + bars_height));
+    }
+    if (std::exchange(ui.take_screenshot, false) && status.state == VideoState::Playing && shown && !screenshot.valid()) {
+      // On a thread: writing it takes longer than a frame.
+      screenshot = std::async(std::launch::async, save_screenshot, Surface(SDL_DuplicateSurface(shown.get())), screenshots);
+    }
+    if (screenshot.valid() && screenshot.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      ui.message = screenshot.get();
+      ui.message_until = now + 3000;
+    }
     if (std::exchange(ui.changed, false)) {
       apply();
       save_at = now + 500;  // a slider moves many times
@@ -248,13 +325,17 @@ int main(int argc, char** argv) {
   SDL_Renderer* renderer = nullptr;
   int result = 0;
   if (!SDL_CreateWindowAndRenderer(
-          "Switchine", 1280, 740, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer)) {
+          "Switchine", 1280, 720 + 54, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer)) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Switchine", SDL_GetError(), nullptr);
     result = 1;
   } else {
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
-    ImGui::StyleColorsDark();
+    apply_theme();
+    ImFontConfig font;
+    font.FontDataOwnedByAtlas = false;
+    ImGui::GetIO().Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(switchine_font), static_cast<int>(switchine_font_size), 16, &font);
     const float density = SDL_GetWindowPixelDensity(window);
     const float scale = SDL_GetWindowDisplayScale(window) / (density > 0 ? density : 1);
     if (scale > 0) {

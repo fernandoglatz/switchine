@@ -12,11 +12,13 @@ Switch 2 dock --HDMI--> capture card --USB--> Switchine --> screen and speakers
 Switch 2 <--Bluetooth-- USB adapter <--USB-- Switchine <-- controller, keyboard, mouse
 ```
 
-![The window, with the Controller menu open](docs/images/menu.png)
+![The Controls page of the settings](docs/images/controls.png)
 
-| When something is missing, it says what to do | Every key can be changed |
+| The window, with its menu and status bar | When something is missing, it says what to do |
 |---|---|
-| ![What to plug in and how to pair](docs/images/setup.png) | ![The list of keys](docs/images/keys.png) |
+| ![The window with the Emulation menu open](docs/images/menu.png) | ![What to plug in and how to pair](docs/images/setup.png) |
+
+The menus, settings and shortcuts are laid out like the Eden emulator's.
 
 The colour bars are the built-in test picture (`--test-pattern`), in place of a game.
 
@@ -59,21 +61,35 @@ While Switchine runs, the system cannot use that adapter.
 
 1. Start Switchine. The first time, it waits for a console to pair.
 2. On the Switch 2, open **Controllers > Change Grip/Order**.
-3. When the controller shows up, press **L + R** (on the keyboard, Q + Left Shift).
+3. When the controller shows up, press **L + R** (on the keyboard, Q + E).
 
 From then on it connects by itself, and wakes the console if it sleeps.
 
-| Key | |
+| Shortcut | |
 |---|---|
-| F9 | Motion: this is straight ahead |
-| F10, or a click on the picture | Give the mouse to the game; F10 takes it back |
-| F11 | Fullscreen |
+| F11, Alt+Enter, or View > Fullscreen | Fullscreen; Esc also leaves it |
+| F4, F5, F6 | Connect, disconnect, reconnect |
+| Ctrl+F9, or a click on the picture | Give the mouse to the game; Ctrl+F9 takes it back |
+| Ctrl+, | Settings |
+| Ctrl+P | Screenshot, saved in Pictures/Switchine |
+| - and =, Ctrl+M | Volume, mute |
+| Ctrl+S | Status bar |
+| Ctrl+R | Motion: this is straight ahead |
+| Ctrl+Q | Exit |
 
-The keys to start with are W A S D (left stick), arrows (D-pad), I J K L or the
-mouse (right stick), Space (B), E (A), R (X), F (Y), Q (L), Left Shift (R), right
-and left mouse button (ZL, ZR), Enter (+), Tab (-), H (HOME), P (Capture) and
-C (GameChat). Change them in **Controller > Keys**. The mouse can also aim as motion,
-for games with gyro aiming: **Controller > Mouse**.
+The keys to start with:
+
+| Console | Key | Console | Key |
+|---|---|---|---|
+| Left stick | W A S D, Left Shift for half way | Right stick | I J K L, or the mouse |
+| Left stick press | F | Right stick press | G |
+| A, B, X, Y | C, X, V, Z | D-pad | Arrows |
+| L, R | Q, E | ZL, ZR | R, T |
+| Plus, Minus | M, N | Home, Capture | H, P |
+| GL, GR | The mouse's side buttons | C (GameChat) | B |
+
+Change them in **Emulation > Configure > Controls**; mouse buttons work as keys too. The
+mouse can also aim as motion, for games with gyro aiming: **Mouse panning** on that page.
 
 The console's own mouse mode is not supported: the console takes mouse movement only
 from a Joy-Con 2, and Switchine appears as a Pro Controller.

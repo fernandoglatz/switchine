@@ -4,7 +4,6 @@
 #include <switch2con.h>
 
 #include <algorithm>
-#include <cfloat>
 
 namespace switchine {
 namespace {
@@ -24,42 +23,6 @@ const char* describe(Phase phase) {
   return "";
 }
 
-std::string key_name(int code) {
-  if (code == 0) return "-";
-  if (code >= kMouseCode) {
-    switch (code - kMouseCode) {
-      case SDL_BUTTON_LEFT: return "Left mouse button";
-      case SDL_BUTTON_MIDDLE: return "Middle mouse button";
-      case SDL_BUTTON_RIGHT: return "Right mouse button";
-      default: return "Mouse button " + std::to_string(code - kMouseCode);
-    }
-  }
-  const char* name = SDL_GetScancodeName(static_cast<SDL_Scancode>(code));
-  return *name ? name : "Key " + std::to_string(code);
-}
-
-/// A list with "Automatic" on top; true when another was chosen.
-bool choose(const char* automatic, const std::vector<std::string>& names, std::string& chosen) {
-  bool changed = false;
-  if (ImGui::MenuItem(automatic, nullptr, chosen.empty()) && !chosen.empty()) {
-    chosen.clear();
-    changed = true;
-  }
-  ImGui::Separator();
-  for (std::size_t i = 0; i < names.size(); ++i) {
-    ImGui::PushID(static_cast<int>(i));
-    if (ImGui::MenuItem(names[i].c_str(), nullptr, chosen == names[i]) && chosen != names[i]) {
-      chosen = names[i];
-      changed = true;
-    }
-    ImGui::PopID();
-  }
-  if (!chosen.empty() && std::find(names.begin(), names.end(), chosen) == names.end()) {
-    ImGui::MenuItem((chosen + " (not there)").c_str(), nullptr, true, false);
-  }
-  return changed;
-}
-
 #ifdef SDL_PLATFORM_LINUX
 constexpr const char* kUdevCommand =
     "printf 'SUBSYSTEM==\"usb\", ATTR{idVendor}==\"2357\", ATTR{idProduct}==\"0604\", TAG+=\"uaccess\"\\n"
@@ -70,126 +33,287 @@ constexpr const char* kUdevCommand =
 
 }  // namespace
 
-void Ui::draw(bool menu_visible) {
-  const ConsoleStatus console = link.status();
-  const VideoStatus picture = video.status();
-  if (menu_visible) menu(console, picture);
-  problems(console, picture);
-  if (show_keys) keys_window();
-  if (show_test) test_window();
-  pair_dialog(console);
+std::string key_name(int code) {
+  if (code == 0) return "[not set]";
+  if (code >= kMouseCode) {
+    switch (code - kMouseCode) {
+      case SDL_BUTTON_LEFT: return "Left click";
+      case SDL_BUTTON_MIDDLE: return "Middle click";
+      case SDL_BUTTON_RIGHT: return "Right click";
+      default: return "Mouse " + std::to_string(code - kMouseCode);
+    }
+  }
+  const char* name = SDL_GetScancodeName(static_cast<SDL_Scancode>(code));
+  return *name ? name : "Key " + std::to_string(code);
 }
 
-void Ui::menu(const ConsoleStatus& console, const VideoStatus& picture) {
-  if (!ImGui::BeginMainMenuBar()) return;
-  if (ImGui::BeginMenu("Console")) {
-    ImGui::MenuItem(describe(console.phase), nullptr, false, false);
-    ImGui::Separator();
-    const bool off = console.phase == Phase::Off || console.phase == Phase::Failed;
-    if (ImGui::MenuItem("Connect", nullptr, false, off)) link.connect();
-    if (ImGui::MenuItem("Wake the console", nullptr, false, console.phase != Phase::Connected && console.phase != Phase::Pairing)) link.wake();
-    if (ImGui::MenuItem("Disconnect", nullptr, false, console.phase != Phase::Off)) link.disconnect();
-    ImGui::Separator();
-    if (ImGui::MenuItem("Pair a console...")) ask_pair = true;
-    changed |= ImGui::MenuItem("Connect when Switchine starts", nullptr, &settings.connect_at_start);
-    ImGui::Separator();
-    if (ImGui::MenuItem("Quit")) quit = true;
-    ImGui::EndMenu();
-  }
-  if (ImGui::BeginMenu("Video")) {
-    if (ImGui::BeginMenu("Capture card")) {
-      if (choose("Automatic", picture.cameras, settings.camera)) {
-        settings.video_mode.clear();
-        changed = true;
-      }
-      ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Mode")) {
-      changed |= choose("Automatic", picture.modes, settings.video_mode);
-      ImGui::EndMenu();
-    }
-    changed |= ImGui::MenuItem("Vertical sync (no tearing, slower to react)", nullptr, &settings.vsync);
-    changed |= ImGui::MenuItem("Fullscreen", "F11", &settings.fullscreen);
-    ImGui::EndMenu();
-  }
-  if (ImGui::BeginMenu("Audio")) {
-    if (ImGui::BeginMenu("Input")) {
-      changed |= choose("Automatic", audio.inputs(), settings.audio_input);
-      ImGui::EndMenu();
-    }
-    float percent = settings.volume * 100;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
-    if (ImGui::SliderFloat("Volume", &percent, 0, 100, "%.0f%%")) {
-      settings.volume = percent / 100;
-      changed = true;
-    }
-    ImGui::Separator();
-    if (!audio.error().empty()) ImGui::TextUnformatted(audio.error().c_str());
-    else if (audio.current().empty()) ImGui::TextDisabled("No sound from the card: choose its input above");
-    else ImGui::TextDisabled("Playing %s", audio.current().c_str());
-    ImGui::EndMenu();
-  }
-  if (ImGui::BeginMenu("Controller")) {
-    if (ImGui::BeginMenu("Use")) {
-      changed |= choose("Automatic (the last one touched)", input.pads(), settings.controller);
-      ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Buttons A, B, X, Y")) {
-      auto& layout = settings.mapping.layout;
-      if (ImGui::MenuItem("By position, as on a Nintendo controller", nullptr, layout == ButtonLayout::Position)) {
-        layout = ButtonLayout::Position;
-        changed = true;
-      }
-      if (ImGui::MenuItem("By the letter on the button", nullptr, layout == ButtonLayout::Label)) {
-        layout = ButtonLayout::Label;
-        changed = true;
-      }
-      ImGui::EndMenu();
-    }
-    changed |= ImGui::MenuItem("Vibration", nullptr, &settings.rumble);
-    changed |= ImGui::MenuItem("Motion", nullptr, &settings.motion);
-    changed |= ImGui::MenuItem("Back + Up/Down/Right = HOME/Capture/C", nullptr, &settings.mapping.combos);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-    changed |= ImGui::SliderFloat("Stick dead zone", &settings.mapping.dead_zone, 0, 0.5f, "%.2f");
-    ImGui::Separator();
-    changed |= ImGui::MenuItem("Keyboard and mouse", nullptr, &settings.keyboard);
-    if (ImGui::BeginMenu("Mouse", settings.keyboard)) {
-      auto& mouse = settings.key_mouse.mouse;
-      const auto mode = [&](const char* name, MouseMode value) {
-        if (ImGui::MenuItem(name, nullptr, mouse == value)) {
-          mouse = value;
-          changed = true;
-        }
-      };
-      mode("Moves the right stick", MouseMode::RightStick);
-      mode("Aims, as motion", MouseMode::Motion);
-      mode("Buttons only", MouseMode::Off);
-      ImGui::Separator();
-      ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-      changed |= ImGui::SliderFloat("Sensitivity", &settings.key_mouse.sensitivity, 0.1f, 5, "%.1f");
-      changed |= ImGui::MenuItem("Up is down", nullptr, &settings.key_mouse.invert_y);
-      ImGui::EndMenu();
-    }
-    if (ImGui::MenuItem("Keys...", nullptr, false, settings.keyboard)) show_keys = true;
-    ImGui::Separator();
-    if (ImGui::MenuItem("Point straight ahead", "F9")) input.recenter();
-    if (ImGui::MenuItem("Test...")) show_test = true;
-    ImGui::EndMenu();
-  }
+void apply_theme() {
+  ImGui::StyleColorsDark();
+  ImGuiStyle& style = ImGui::GetStyle();
+  style.WindowRounding = style.PopupRounding = style.ChildRounding = 5;
+  style.FrameRounding = style.GrabRounding = style.TabRounding = 3;
+  style.WindowPadding = {10, 10};
+  style.FramePadding = {8, 4};
+  style.ItemSpacing = {8, 6};
+  style.WindowTitleAlign = {0.5f, 0.5f};
+  style.SelectableTextAlign = {0, 0.5f};
+  style.WindowMenuButtonPosition = ImGuiDir_None;
+  const auto gray = [](float v, float a = 1) { return ImVec4(v, v, v * 1.06f, a); };
+  const auto accent = [](float a) { return ImVec4(0.26f, 0.52f, 0.96f, a); };
+  ImVec4* c = style.Colors;
+  c[ImGuiCol_Text] = gray(0.90f);
+  c[ImGuiCol_TextDisabled] = gray(0.55f);
+  c[ImGuiCol_WindowBg] = gray(0.15f);
+  c[ImGuiCol_PopupBg] = gray(0.17f);
+  c[ImGuiCol_ChildBg] = gray(0.12f, 0.6f);
+  c[ImGuiCol_MenuBarBg] = gray(0.17f);
+  c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = gray(0.11f);
+  c[ImGuiCol_Border] = gray(0.28f);
+  c[ImGuiCol_FrameBg] = gray(0.22f);
+  c[ImGuiCol_FrameBgHovered] = gray(0.27f);
+  c[ImGuiCol_FrameBgActive] = gray(0.31f);
+  c[ImGuiCol_Button] = gray(0.25f);
+  c[ImGuiCol_ButtonHovered] = gray(0.32f);
+  c[ImGuiCol_ButtonActive] = accent(0.8f);
+  c[ImGuiCol_Header] = accent(0.55f);
+  c[ImGuiCol_HeaderHovered] = accent(0.40f);
+  c[ImGuiCol_HeaderActive] = accent(0.70f);
+  c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = accent(1);
+  c[ImGuiCol_Tab] = gray(0.18f);
+  c[ImGuiCol_TabHovered] = accent(0.5f);
+  c[ImGuiCol_TabSelected] = gray(0.28f);
+  c[ImGuiCol_ModalWindowDimBg] = {0, 0, 0, 0.45f};
+}
 
-  std::string right = describe(console.phase);
-  if (picture.state == VideoState::Playing) {
-    char fps[32];
-    SDL_snprintf(fps, sizeof(fps), "%.0f fps   ", picture.fps);
-    right = fps + right;
+void Ui::draw(bool bars_visible) {
+  const ConsoleStatus console = link.status();
+  const VideoStatus picture = video.status();
+  if (bars_visible) {
+    menu(console);
+    if (settings.status_bar) status_bar(console, picture);
   }
-  const float width = ImGui::CalcTextSize(right.c_str()).x + ImGui::GetStyle().ItemSpacing.x * 2;
-  ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - width));
-  ImGui::TextDisabled("%s", right.c_str());
+  problems(console, picture, bars_visible && settings.status_bar ? ImGui::GetFrameHeight() : 0);
+  if (SDL_GetTicks() < message_until) {
+    const ImGuiViewport* view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos({view->GetCenter().x, view->WorkPos.y + ImGui::GetFontSize()}, ImGuiCond_Always, {0.5f, 0});
+    ImGui::Begin("##message", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs
+            | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImGui::TextUnformatted(message.c_str());
+    ImGui::End();
+  }
+  if (show_test) test_window();
+  pair_dialog(console);
+  about_dialog();
+  config_dialog(console, picture);
+}
+
+void Ui::perform(Shortcut shortcut) {
+  switch (shortcut) {
+    case Shortcut::Connect: link.connect(); break;
+    case Shortcut::Disconnect: link.disconnect(); break;
+    case Shortcut::Reconnect:
+      link.disconnect();
+      link.connect();
+      break;
+    case Shortcut::Fullscreen:
+    case Shortcut::ExitFullscreen:
+      settings.fullscreen = shortcut == Shortcut::Fullscreen && !settings.fullscreen;
+      changed = true;
+      break;
+    case Shortcut::Screenshot: take_screenshot = true; break;
+    case Shortcut::Mute:
+      settings.muted = !settings.muted;
+      changed = true;
+      break;
+    case Shortcut::VolumeDown:
+    case Shortcut::VolumeUp:
+      settings.volume = std::clamp(settings.volume + (shortcut == Shortcut::VolumeUp ? 0.05f : -0.05f), 0.0f, 1.0f);
+      settings.muted = false;
+      message = "Volume: " + std::to_string(static_cast<int>(settings.volume * 100 + 0.5f)) + "%";
+      message_until = SDL_GetTicks() + 1500;
+      changed = true;
+      break;
+    case Shortcut::Configure: open_config = true; break;
+    case Shortcut::StatusBar:
+      settings.status_bar = !settings.status_bar;
+      changed = true;
+      break;
+    case Shortcut::Mouse: take_mouse = true; break;
+    case Shortcut::Recenter: input.recenter(); break;
+    case Shortcut::Exit: quit = true; break;
+    case Shortcut::None: break;
+  }
+}
+
+void Ui::menu(const ConsoleStatus& console) {
+  if (!ImGui::BeginMainMenuBar()) return;
+  const auto item = [&](const char* name, Shortcut shortcut, bool enabled = true, bool checked = false) {
+    if (ImGui::MenuItem(name, shortcut_keys(shortcut), checked, enabled)) perform(shortcut);
+  };
+  if (ImGui::BeginMenu("File")) {
+    if (ImGui::BeginMenu("Open Switchine Folders")) {
+      if (ImGui::MenuItem("Root Data Folder")) open_folder = true;
+      if (ImGui::MenuItem("Screenshots Folder")) open_screenshots = true;
+      ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    item("Exit", Shortcut::Exit);
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("Emulation")) {
+    const bool off = console.phase == Phase::Off || console.phase == Phase::Failed;
+    item("Connect", Shortcut::Connect, off);
+    item("Disconnect", Shortcut::Disconnect, console.phase != Phase::Off);
+    item("Reconnect", Shortcut::Reconnect, !off);
+    ImGui::Separator();
+    item("Configure...", Shortcut::Configure);
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("View")) {
+    item("Fullscreen", Shortcut::Fullscreen, true, settings.fullscreen);
+    item("Show Status Bar", Shortcut::StatusBar, true, settings.status_bar);
+    ImGui::Separator();
+    if (ImGui::BeginMenu("Reset Window Size", !settings.fullscreen)) {
+      if (ImGui::MenuItem("Reset Window Size to 720p")) picture_height = 720;
+      if (ImGui::MenuItem("Reset Window Size to 900p")) picture_height = 900;
+      if (ImGui::MenuItem("Reset Window Size to 1080p")) picture_height = 1080;
+      ImGui::EndMenu();
+    }
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("Tools")) {
+    if (ImGui::MenuItem("Wake Console", nullptr, false,
+            console.phase != Phase::Connected && console.phase != Phase::Pairing)) {
+      link.wake();
+    }
+    if (ImGui::MenuItem("Pair Console...")) ask_pair = true;
+    ImGui::Separator();
+    item("Mouse Panning", Shortcut::Mouse, settings.keyboard);
+    item("Recenter Motion", Shortcut::Recenter);
+    ImGui::MenuItem("Controller Test", nullptr, &show_test);
+    ImGui::Separator();
+    item("Capture Screenshot", Shortcut::Screenshot);
+    ImGui::EndMenu();
+  }
+  if (ImGui::BeginMenu("Help")) {
+    if (ImGui::MenuItem("Open Switchine on GitHub")) SDL_OpenURL("https://github.com/fernandoglatz/switchine");
+    if (ImGui::MenuItem("Report a Problem")) SDL_OpenURL("https://github.com/fernandoglatz/switchine/issues");
+    ImGui::Separator();
+    if (ImGui::MenuItem("About Switchine")) show_about = true;
+    ImGui::EndMenu();
+  }
   ImGui::EndMainMenuBar();
 }
 
-void Ui::problems(const ConsoleStatus& console, const VideoStatus& picture) {
+void Ui::status_bar(const ConsoleStatus& console, const VideoStatus& picture) {
+  const ImGuiViewport* view = ImGui::GetMainViewport();
+  const float height = ImGui::GetFrameHeight();
+  ImGui::SetNextWindowPos({view->Pos.x, view->Pos.y + view->Size.y - height});
+  ImGui::SetNextWindowSize({view->Size.x, height});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, {0, 0});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg));
+  ImGui::PushStyleColor(ImGuiCol_Button, {0, 0, 0, 0});
+  ImGui::Begin("##status", nullptr,
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
+          | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav);
+  ImGui::PopStyleVar(4);
+
+  // On the left, what a click changes.
+  const bool connected = console.phase == Phase::Connected;
+  const bool off = console.phase == Phase::Off || console.phase == Phase::Failed;
+  const bool waiting = console.phase == Phase::Pairing || console.phase == Phase::Searching || console.phase == Phase::Starting;
+  const char* state = connected ? "CONNECTED" : console.phase == Phase::Pairing ? "PAIRING"
+      : console.phase == Phase::Searching ? "SEARCHING" : console.phase == Phase::Starting ? "STARTING"
+      : console.phase == Phase::Off ? "DISCONNECTED" : "NOT READY";
+  ImGui::PushStyleColor(ImGuiCol_Text, connected ? ImVec4(0.35f, 0.80f, 0.45f, 1)
+      : waiting ? ImVec4(0.95f, 0.75f, 0.30f, 1) : ImVec4(0.93f, 0.42f, 0.38f, 1));
+  if (ImGui::Button((std::string(state) + "##state").c_str())) perform(off ? Shortcut::Connect : Shortcut::Disconnect);
+  ImGui::PopStyleColor();
+  ImGui::SetItemTooltip("%s. Click to %s.", describe(console.phase), off ? "connect" : "disconnect");
+  ImGui::SameLine(0, 0);
+
+  const std::string pad = input.active_pad();
+  if (ImGui::Button(((!pad.empty() ? pad : settings.keyboard ? "KEYBOARD" : "NO CONTROLLER") + "##controls").c_str())) {
+    open_config = true;
+    page = Page::Controls;
+  }
+  ImGui::SetItemTooltip("Configure the controls");
+  ImGui::SameLine(0, 0);
+
+  constexpr const char* kMouse[] = {"MOUSE: BUTTONS", "MOUSE: STICK", "MOUSE: MOTION"};
+  if (settings.keyboard) {
+    if (ImGui::Button((std::string(kMouse[static_cast<int>(settings.key_mouse.mouse)]) + "##mouse").c_str())) {
+      auto& mode = settings.key_mouse.mouse;
+      mode = mode == MouseMode::RightStick ? MouseMode::Motion : mode == MouseMode::Motion ? MouseMode::Off : MouseMode::RightStick;
+      changed = true;
+    }
+    ImGui::SetItemTooltip("What moving the mouse does. Click to change it.");
+    ImGui::SameLine(0, 0);
+  }
+
+  const std::string volume = settings.muted ? "VOLUME: MUTE"
+      : "VOLUME: " + std::to_string(static_cast<int>(settings.volume * 100 + 0.5f)) + "%";
+  if (ImGui::Button((volume + "##volume").c_str())) ImGui::OpenPopup("volume");
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) perform(Shortcut::Mute);
+  ImGui::SetItemTooltip("Click to change it, right-click to mute");
+  if (ImGui::BeginPopup("volume")) {
+    float percent = settings.volume * 100;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
+    if (ImGui::SliderFloat("##v", &percent, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
+      settings.volume = percent / 100;
+      settings.muted = false;
+      changed = true;
+    }
+    ImGui::EndPopup();
+  }
+
+  // On the right, how it is going.
+  std::string right;
+  char part[64];
+  if (connected && console.interval_ms > 0) {
+    SDL_snprintf(part, sizeof(part), "Bluetooth: %.1f ms    ", console.interval_ms);
+    right += part;
+  }
+  if (picture.state == VideoState::Playing && picture.fps > 0) {
+    right += picture.mode.substr(0, picture.mode.find(' '));
+    SDL_snprintf(part, sizeof(part), "    Game: %.0f FPS    Frame: %.2f ms", picture.fps, 1000 / picture.fps);
+    right += part;
+  }
+  if (!right.empty()) {
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
+        ImGui::GetWindowWidth() - ImGui::CalcTextSize(right.c_str()).x - ImGui::GetFontSize()));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(right.c_str());
+  }
+  ImGui::End();
+  ImGui::PopStyleColor(2);
+}
+
+void Ui::about_dialog() {
+  if (show_about) {
+    ImGui::OpenPopup("About Switchine");
+    show_about = false;
+  }
+  ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
+  if (!ImGui::BeginPopupModal("About Switchine", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) return;
+  ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
+  ImGui::TextUnformatted("Switchine " SWITCHINE_VERSION);
+  ImGui::TextWrapped("Plays a docked Switch 2 in a window, with the real console doing the work.");
+  ImGui::Spacing();
+  ImGui::TextWrapped("Unofficial: not made, approved or supported by Nintendo. For personal, non-commercial use, as the "
+                     "terms of switch2-ble-con and BTstack ask. Also made with SDL and Dear ImGui.");
+  ImGui::PopTextWrapPos();
+  ImGui::Spacing();
+  if (ImGui::Button("OK", {ImGui::GetFontSize() * 6, 0})) ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
+}
+
+void Ui::problems(const ConsoleStatus& console, const VideoStatus& picture, float bottom) {
   const bool no_picture = picture.state != VideoState::Playing;
   const bool trouble = console.phase != Phase::Connected && console.phase != Phase::Off;
   if (!no_picture && !trouble && notice.empty()) return;
@@ -200,7 +324,7 @@ void Ui::problems(const ConsoleStatus& console, const VideoStatus& picture) {
   if (no_picture) {
     ImGui::SetNextWindowPos(view->GetCenter(), ImGuiCond_Always, {0.5f, 0.5f});
   } else {
-    ImGui::SetNextWindowPos({view->WorkPos.x + em, view->WorkPos.y + view->WorkSize.y - em}, ImGuiCond_Always, {0, 1});
+    ImGui::SetNextWindowPos({view->WorkPos.x + em, view->WorkPos.y + view->WorkSize.y - bottom - em}, ImGuiCond_Always, {0, 1});
   }
   ImGui::SetNextWindowBgAlpha(0.85f);
   ImGui::Begin("##problems", nullptr,
@@ -218,7 +342,7 @@ void Ui::problems(const ConsoleStatus& console, const VideoStatus& picture) {
     switch (picture.state) {
       case VideoState::NoCard:
         if (settings.camera.empty()) ImGui::TextWrapped("Plug in the capture card, with the dock's HDMI cable in it.");
-        else ImGui::TextWrapped("%s is not there. Plug it in, or choose another in Video > Capture card.", settings.camera.c_str());
+        else ImGui::TextWrapped("%s is not there. Plug it in, or choose another in Emulation > Configure > Graphics.", settings.camera.c_str());
         break;
       case VideoState::NoPermission:
         ImGui::TextWrapped("Switchine may not use the camera. Allow it in the system's privacy settings, then start it again.");
@@ -301,62 +425,6 @@ void Ui::pair_dialog(const ConsoleStatus& console) {
   ImGui::SameLine();
   if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
   ImGui::EndPopup();
-}
-
-void Ui::keys_window() {
-  const float em = ImGui::GetFontSize();
-  ImGui::SetNextWindowSize({em * 26, em * 30}, ImGuiCond_FirstUseEver);
-  if (ImGui::Begin("Keys", &show_keys)) {
-    ImGui::TextWrapped("Click one, then press its new key or mouse button. Esc leaves it, Delete clears it.");
-    if (ImGui::Button("Back to the first ones")) {
-      settings.key_mouse.bindings = default_bindings();
-      changed = true;
-    }
-    if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
-      for (int i = 0; i < kActionCount; ++i) {
-        const auto action = static_cast<Action>(i);
-        ImGui::PushID(i);
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(action_name(action));
-        ImGui::TableNextColumn();
-        const std::string label = binding == action ? "Press a key..." : key_name(settings.key_mouse.bindings[i]);
-        if (ImGui::Button(label.c_str(), {-FLT_MIN, 0})) binding = action;
-        ImGui::PopID();
-      }
-      ImGui::EndTable();
-    }
-  }
-  ImGui::End();
-  if (!show_keys) binding.reset();
-}
-
-bool Ui::bind(const SDL_Event& event) {
-  if (!binding) return false;
-  int code = 0;
-  if (event.type == SDL_EVENT_KEY_DOWN) {
-    code = event.key.scancode;
-    if (code == SDL_SCANCODE_ESCAPE) {
-      binding.reset();
-      return true;
-    }
-    // Switchine's own.
-    if (code == SDL_SCANCODE_F9 || code == SDL_SCANCODE_F10 || code == SDL_SCANCODE_F11) return true;
-    if (code == SDL_SCANCODE_DELETE) code = 0;
-  } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-    code = kMouseCode + event.button.button;
-  } else {
-    return false;
-  }
-  if (code < kCodeCount) {
-    auto& bindings = settings.key_mouse.bindings;
-    // A key does one thing: taken from what it did before.
-    if (code) std::replace(bindings.begin(), bindings.end(), code, 0);
-    bindings[static_cast<int>(*binding)] = code;
-    changed = true;
-  }
-  binding.reset();
-  return true;
 }
 
 void Ui::test_window() {
