@@ -33,6 +33,7 @@ add_library(switchine_core STATIC
   src/core/key_mouse.cpp
   src/core/mapping.cpp
   src/core/motion_fusion.cpp
+  src/core/pro_controller.cpp
   src/core/rumble_gate.cpp
   src/core/settings.cpp
   src/core/shortcuts.cpp
@@ -46,8 +47,9 @@ target_link_libraries(switchine_core PUBLIC s2c PRIVATE nlohmann_json::nlohmann_
 add_library(switchine_adapter STATIC
   $<IF:$<BOOL:${WIN32}>,src/console/adapter_windows.cpp,src/console/adapter_posix.cpp>
   src/console/s2c_backend.cpp
+  src/console/switch1_backend.cpp
 )
-target_link_libraries(switchine_adapter PUBLIC switchine_core PRIVATE switchine_warnings nlohmann_json::nlohmann_json)
+target_link_libraries(switchine_adapter PUBLIC switchine_core PRIVATE btstack_headers switchine_warnings nlohmann_json::nlohmann_json)
 
 if (NOT SWITCHINE_CORE_ONLY)
 include(cmake/Embed.cmake)
@@ -96,10 +98,16 @@ if (SWITCHINE_TESTS)
     DOWNLOAD_NO_EXTRACT ON
   )
   FetchContent_MakeAvailable(doctest)
-  add_executable(switchine_tests tests/main.cpp tests/test_core.cpp tests/test_key_mouse.cpp tests/test_console.cpp)
+  add_executable(switchine_tests tests/main.cpp tests/test_core.cpp tests/test_key_mouse.cpp tests/test_pro_controller.cpp tests/test_console.cpp)
   target_include_directories(switchine_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR})
   target_link_libraries(switchine_tests PRIVATE switchine_core switchine_warnings)
   add_test(NAME switchine_tests COMMAND switchine_tests)
+
+  add_executable(switch1_link_test tests/main.cpp tests/test_switch1_link.cpp)
+  target_include_directories(switch1_link_test SYSTEM PRIVATE ${doctest_SOURCE_DIR})
+  target_link_libraries(switch1_link_test PRIVATE switchine_adapter btstack_headers switchine_warnings)
+  add_test(NAME switch1_link_test COMMAND switch1_link_test)
+  set_tests_properties(switch1_link_test PROPERTIES TIMEOUT 60)
 
   # Upstream's own tests, on the sources as patched here.
   foreach(_name ns2_pro2_codec ns2_pro2_report input_lease)

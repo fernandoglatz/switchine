@@ -45,6 +45,9 @@ Settings load_settings(const fs::path& file, std::string& warning) {
     if (!ec) warning += " The old file was kept as " + bad.filename().string() + ".";
     return s;
   }
+  std::string console;
+  read(j, "console", console);
+  s.console = console == "switch" ? ConsoleModel::Switch : ConsoleModel::Switch2;
   read(j, "camera", s.camera);
   read(j, "videoMode", s.video_mode);
   read(j, "audioInput", s.audio_input);
@@ -93,6 +96,7 @@ bool save_settings(const fs::path& file, const Settings& s) {
   const MouseMode mode = s.key_mouse.mouse;
   const json j{
       {"version", 2},
+      {"console", s.console == ConsoleModel::Switch ? "switch" : "switch2"},
       {"camera", s.camera},
       {"videoMode", s.video_mode},
       {"audioInput", s.audio_input},

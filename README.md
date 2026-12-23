@@ -1,6 +1,6 @@
 # Switchine
 
-Play a docked Nintendo Switch 2 in a window on your computer. The picture and
+Play a docked Nintendo Switch 2, or the first Switch, in a window on your computer. The picture and
 sound come from a USB capture card. Your controller, or the keyboard and mouse,
 reaches the console over a USB Bluetooth adapter, as a Pro Controller would.
 Like an emulator, with the real console doing the work.
@@ -8,8 +8,8 @@ Like an emulator, with the real console doing the work.
 Unofficial: not made, approved or supported by Nintendo.
 
 ```
-Switch 2 dock --HDMI--> capture card --USB--> Switchine --> screen and speakers
-Switch 2 <--Bluetooth-- USB adapter <--USB-- Switchine <-- controller, keyboard, mouse
+Console's dock --HDMI--> capture card --USB--> Switchine --> screen and speakers
+Console <--Bluetooth-- USB adapter <--USB-- Switchine <-- controller, keyboard, mouse
 ```
 
 ![The Controls page of the settings](docs/images/controls.png)
@@ -24,7 +24,7 @@ The colour bars are the built-in test picture (`--test-pattern`), in place of a 
 
 ## What you need
 
-- A Switch 2 in its dock.
+- A Switch 2 or a Switch in its dock.
 - A capture card that works as a webcam (UVC). 1080p at 60 fps is best.
 - A **TP-Link UB500** (USB ID `2357:0604`), or an adapter with the same Realtek
   RTL8761BU chip and the ID `0bda:8771`. The computer's own Bluetooth is never used.
@@ -59,11 +59,14 @@ While Switchine runs, the system cannot use that adapter.
 
 ## Playing
 
-1. Start Switchine. The first time, it waits for a console to pair.
-2. On the Switch 2, open **Controllers > Change Grip/Order**.
+1. Start Switchine. For the first Switch, choose it in **Emulation > Console**. The first
+   time, it waits for a console to pair.
+2. On the console, open **Controllers > Change Grip/Order**.
 3. When the controller shows up, press **L + R** (on the keyboard, Q + E).
 
-From then on it connects by itself, and wakes the console if it sleeps.
+From then on it connects by itself, and wakes the console if it sleeps. Each of the two
+consoles remembers its own pairing, so you can go back and forth. Playing the first Switch
+is new and has only been tested against a simulated console.
 
 | Shortcut | |
 |---|---|
@@ -91,7 +94,9 @@ The keys to start with:
 Change them in **Emulation > Configure > Controls**; mouse buttons work as keys too. The
 mouse can also aim as motion, for games with gyro aiming: **Mouse panning** on that page.
 
-The console's own mouse mode is not supported: the console takes mouse movement only
+The first Switch has no GL, GR and C buttons: those keys do nothing there.
+
+The Switch 2's own mouse mode is not supported: the console takes mouse movement only
 from a Joy-Con 2, and Switchine appears as a Pro Controller.
 
 ## Building
@@ -121,9 +126,9 @@ git tag v0.1.0 && git push origin v0.1.0
 
 ## Privacy
 
-Settings, the pairing key and `bluetooth.log` stay in the user's data folder
-(`~/.local/share/Switchine` or `%APPDATA%\Switchine`). The log contains Bluetooth keys:
-do not post it.
+Settings, the pairing keys and the logs (`bluetooth.log`, `bluetooth-switch.log`) stay in the user's data folder
+(`~/.local/share/Switchine` or `%APPDATA%\Switchine`). The logs can contain Bluetooth
+keys: do not post them.
 
 ## Licences
 

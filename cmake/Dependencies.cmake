@@ -73,8 +73,27 @@ else()
   set(_bt_libs PkgConfig::LIBUSB Threads::Threads)
 endif()
 
+# The two consoles share one BTstack: what is set here has to be the same for all
+# that includes its headers.
+add_library(btstack_headers INTERFACE)
+target_include_directories(btstack_headers SYSTEM INTERFACE
+  ${switch2con_SOURCE_DIR}/src/core  # btstack_config.h
+  ${_bt}/src ${_bt}/chipset/realtek ${_bt}/chipset/zephyr ${_bt_platform}
+  ${_bt}/3rd-party/micro-ecc ${_bt}/3rd-party/rijndael
+  ${_bt}/3rd-party/bluedroid/encoder/include ${_bt}/3rd-party/bluedroid/decoder/include ${_bt}/3rd-party/yxml  # btstack.h asks for them
+)
+target_compile_definitions(btstack_headers INTERFACE HAVE_POSIX_FILE_IO ENABLE_CLASSIC)
+if (WIN32)
+  target_compile_definitions(btstack_headers INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
 add_library(s2c STATIC
   ${_bt_core} ${_bt_ble} ${_bt_platform_sources}
+  ${_bt}/src/classic/btstack_link_key_db_tlv.c
+  ${_bt}/src/classic/device_id_server.c
+  ${_bt}/src/classic/hid_device.c
+  ${_bt}/src/classic/sdp_server.c
+  ${_bt}/src/classic/sdp_util.c
   ${_bt}/3rd-party/micro-ecc/uECC.c
   ${_bt}/3rd-party/rijndael/rijndael.c
   ${_bt}/chipset/realtek/btstack_chipset_realtek.c
@@ -87,16 +106,12 @@ add_library(s2c STATIC
 )
 target_include_directories(s2c SYSTEM
   PUBLIC ${switch2con_SOURCE_DIR}/include
-  PRIVATE
-    ${switch2con_SOURCE_DIR}/src/core
-    ${_bt}/src ${_bt}/chipset/realtek ${_bt}/chipset/zephyr ${_bt_platform}
-    ${_bt}/3rd-party/micro-ecc ${_bt}/3rd-party/rijndael
 )
-target_compile_definitions(s2c PRIVATE HAVE_POSIX_FILE_IO SWITCH2CON_HAS_BTSTACK=1)
+target_compile_definitions(s2c PRIVATE SWITCH2CON_HAS_BTSTACK=1)
 if (WIN32)
-  target_compile_definitions(s2c PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_compile_definitions(s2c PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
-target_link_libraries(s2c PUBLIC ${_bt_libs} PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(s2c PUBLIC ${_bt_libs} PRIVATE btstack_headers nlohmann_json::nlohmann_json)
 if (MSVC)
   target_compile_options(s2c PRIVATE /w /utf-8)
 else()

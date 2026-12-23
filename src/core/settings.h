@@ -1,5 +1,6 @@
 #pragma once
 
+#include "console_model.h"
 #include "key_mouse.h"
 #include "mapping.h"
 
@@ -10,6 +11,7 @@ namespace switchine {
 
 /// Empty names mean automatic.
 struct Settings {
+  ConsoleModel console = ConsoleModel::Switch2;
   std::string camera;
   std::string video_mode;
   std::string audio_input;

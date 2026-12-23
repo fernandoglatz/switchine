@@ -1,5 +1,6 @@
 #include "audio.h"
 #include "console/s2c_backend.h"
+#include "console/switch1_backend.h"
 #include "core/settings.h"
 #include "input.h"
 #include "ui.h"
@@ -143,7 +144,7 @@ void run(SDL_Window* window, SDL_Renderer* renderer, const Arguments& arguments)
   paths.firmware = {from_utf8(base ? base : "") / "firmware", "/lib/firmware/rtl_bt", "/usr/lib/firmware/rtl_bt"};
 
   const Uint32 frame_event = SDL_RegisterEvents(1);
-  ConsoleLink link(make_s2c_backend(paths));
+  ConsoleLink link({make_s2c_backend(paths), make_switch1_backend(paths)});
   Video video(arguments.test_pattern, frame_event);
   Audio audio;
   Input input(link);
@@ -153,6 +154,7 @@ void run(SDL_Window* window, SDL_Renderer* renderer, const Arguments& arguments)
 
   std::string sound_for;
   const auto apply = [&] {
+    link.use(settings.console);
     SDL_SetWindowFullscreen(window, settings.fullscreen);
     SDL_SetRenderVSync(renderer, settings.vsync ? 1 : 0);
     video.select(settings.camera, settings.video_mode);

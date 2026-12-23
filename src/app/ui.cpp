@@ -167,6 +167,16 @@ void Ui::menu(const ConsoleStatus& console) {
     item("Disconnect", Shortcut::Disconnect, console.phase != Phase::Off);
     item("Reconnect", Shortcut::Reconnect, !off);
     ImGui::Separator();
+    if (ImGui::BeginMenu("Console")) {
+      for (const ConsoleModel model : {ConsoleModel::Switch2, ConsoleModel::Switch}) {
+        if (ImGui::MenuItem(console_name(model), nullptr, settings.console == model) && settings.console != model) {
+          settings.console = model;
+          changed = true;
+        }
+      }
+      ImGui::EndMenu();
+    }
+    ImGui::Separator();
     item("Configure...", Shortcut::Configure);
     ImGui::EndMenu();
   }
@@ -236,6 +246,13 @@ void Ui::status_bar(const ConsoleStatus& console, const VideoStatus& picture) {
   ImGui::SetItemTooltip("%s. Click to %s.", describe(console.phase), off ? "connect" : "disconnect");
   ImGui::SameLine(0, 0);
 
+  if (ImGui::Button(settings.console == ConsoleModel::Switch ? "SWITCH##console" : "SWITCH 2##console")) {
+    page = Page::System;
+    open_config = true;
+  }
+  ImGui::SetItemTooltip("The console being played. Click to choose another.");
+  ImGui::SameLine(0, 0);
+
   const std::string pad = input.active_pad();
   if (ImGui::Button(((!pad.empty() ? pad : settings.keyboard ? "KEYBOARD" : "NO CONTROLLER") + "##controls").c_str())) {
     open_config = true;
@@ -303,7 +320,7 @@ void Ui::about_dialog() {
   if (!ImGui::BeginPopupModal("About Switchine", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) return;
   ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
   ImGui::TextUnformatted("Switchine " SWITCHINE_VERSION);
-  ImGui::TextWrapped("Plays a docked Switch 2 in a window, with the real console doing the work.");
+  ImGui::TextWrapped("Plays a docked Switch 2 or Switch in a window, with the real console doing the work.");
   ImGui::Spacing();
   ImGui::TextWrapped("Unofficial: not made, approved or supported by Nintendo. For personal, non-commercial use, as the "
                      "terms of switch2-ble-con and BTstack ask. Also made with SDL and Dear ImGui.");
@@ -381,7 +398,8 @@ void Ui::problems(const ConsoleStatus& console, const VideoStatus& picture, floa
                            "folder \"firmware\" beside Switchine.");
         break;
       case Phase::Pairing:
-        ImGui::TextWrapped("On the Switch 2, open Controllers > Change Grip/Order. Once it shows the controller, press L + R.");
+        ImGui::TextWrapped("On the %s, open Controllers > Change Grip/Order. Once it shows the controller, press L + R.",
+            console_name(settings.console));
         if (settings.keyboard) {
           const auto& keys = settings.key_mouse.bindings;
           ImGui::TextDisabled("On the keyboard: %s + %s", key_name(keys[static_cast<int>(Action::L)]).c_str(),
@@ -415,7 +433,7 @@ void Ui::pair_dialog(const ConsoleStatus& console) {
   ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
   if (!ImGui::BeginPopupModal("Pair a console", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
   ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
-  ImGui::TextWrapped("On the Switch 2, open Controllers > Change Grip/Order, then press Pair.");
+  ImGui::TextWrapped("On the %s, open Controllers > Change Grip/Order, then press Pair.", console_name(settings.console));
   if (console.paired) ImGui::TextWrapped("This forgets the console paired before, even if the pairing does not succeed.");
   ImGui::PopTextWrapPos();
   if (ImGui::Button("Pair")) {

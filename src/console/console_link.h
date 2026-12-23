@@ -1,8 +1,10 @@
 #pragma once
 
 #include "adapter.h"
+#include "core/console_model.h"
 #include "core/mapping.h"
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -38,8 +40,8 @@ struct RumbleSample {
   float left = 0, right = 0;
 };
 
-/// The Bluetooth stack as this app needs it: switch2con (s2c_backend.cpp), or a
-/// fake one in the tests. Calls may block; submit() may come from any thread.
+/// The Bluetooth stack as this app needs it, for one kind of console:
+/// s2c_backend.cpp, switch1_backend.cpp, or a fake one in the tests. Calls may block; submit() may come from any thread.
 class ConsoleBackend {
  public:
   struct State {
@@ -65,11 +67,16 @@ class ConsoleBackend {
 /// until there is one, and again when it is unplugged.
 class ConsoleLink {
  public:
-  explicit ConsoleLink(std::unique_ptr<ConsoleBackend> backend, int poll_ms = 100, int search_ms = 1000);
+  /// One for each ConsoleModel, in its order. Only one runs at a time: they
+  /// share the adapter.
+  using Backends = std::array<std::unique_ptr<ConsoleBackend>, kConsoleModels>;
+  explicit ConsoleLink(Backends backends, int poll_ms = 100, int search_ms = 1000);
   ~ConsoleLink();
   ConsoleLink(const ConsoleLink&) = delete;
   ConsoleLink& operator=(const ConsoleLink&) = delete;
 
+  /// Which console to play. When connected or trying to, it goes on with this one.
+  void use(ConsoleModel model);
   void connect() { post(Command::Connect); }
   /// Forgets the console it knows and waits for one to pair with.
   void pair() { post(Command::Pair); }
@@ -83,7 +90,7 @@ class ConsoleLink {
   void on_rumble(std::function<void(RumbleSample)> handler);
 
  private:
-  enum class Command { Connect, Pair, Wake, Disconnect };
+  enum class Command { Use, Connect, Pair, Wake, Disconnect };
 
   void post(Command command);
   void run();
@@ -95,7 +102,9 @@ class ConsoleLink {
   void set(Phase phase, std::string error = {});
   void rumble(RumbleSample sample);
 
-  std::unique_ptr<ConsoleBackend> backend_;
+  Backends backends_;
+  std::atomic<ConsoleBackend*> backend_;
+  std::atomic<ConsoleModel> model_{ConsoleModel::Switch2};
   const int poll_ms_, search_ms_;
 
   mutable std::mutex mutex_;

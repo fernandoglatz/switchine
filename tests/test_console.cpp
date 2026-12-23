@@ -67,11 +67,12 @@ struct FakeBackend final : ConsoleBackend {
 };
 
 struct Rig {
-  Shared s;
+  Shared s, old;  ///< of the Switch 2, and of the first Switch
   std::unique_ptr<ConsoleLink> link;
   Rig() = default;
   void open() {
-    link = std::make_unique<ConsoleLink>(std::make_unique<FakeBackend>(s), 2, 10);
+    link = std::make_unique<ConsoleLink>(
+        ConsoleLink::Backends{std::make_unique<FakeBackend>(s), std::make_unique<FakeBackend>(old)}, 2, 10);
     link->on_rumble([this](RumbleSample r) { s.with([&](Shared& x) { x.felt.push_back(r); }); });
   }
   bool reaches(Phase phase) {
@@ -206,6 +207,47 @@ TEST_CASE("waking with no console paired leaves the pairing alone") {
   std::this_thread::sleep_for(std::chrono::milliseconds(40));
   CHECK(rig.link->status().phase == Phase::Pairing);
   CHECK(rig.s.log() == "start pair ");
+}
+
+TEST_CASE("choosing the other console stops the first before the second starts, and pairs it if it is new") {
+  Rig rig;
+  rig.s.state = {true, true, 5};
+  rig.old.state.paired = false;
+  rig.open();
+  rig.link->connect();
+  REQUIRE(rig.reaches(Phase::Connected));
+  rig.link->use(ConsoleModel::Switch);
+  REQUIRE(rig.reaches(Phase::Pairing));
+  CHECK_FALSE(rig.link->status().paired);
+  CHECK(rig.s.log() == "start stop ");
+  CHECK(rig.old.log() == "start pair ");
+  rig.old.with([](Shared& s) { s.state = {true, true, 0}; });
+  REQUIRE(rig.reaches(Phase::Connected));
+  ConsoleInput in;
+  in.buttons = S2C_BTN_A;
+  rig.link->submit(in);
+  CHECK(rig.old.with([](Shared& s) { return s.inputs.size(); }) == 1);
+  CHECK(rig.s.with([](Shared& s) { return s.inputs.empty(); }));
+  rig.link->use(ConsoleModel::Switch2);
+  REQUIRE(rig.reaches(Phase::Searching));
+  CHECK(rig.old.log() == "start pair stop ");
+}
+
+TEST_CASE("choosing a console while disconnected starts nothing, and choosing after a failure tries the new one") {
+  Rig rig;
+  rig.open();
+  rig.link->use(ConsoleModel::Switch);
+  rig.link->use(ConsoleModel::Switch);
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  CHECK(rig.link->status().phase == Phase::Off);
+  CHECK(rig.old.log().empty());
+  rig.old.with([](Shared& s) { s.start_error = "no"; });
+  rig.link->connect();
+  REQUIRE(rig.reaches(Phase::Failed));
+  CHECK(rig.s.log().empty());
+  rig.link->use(ConsoleModel::Switch2);
+  CHECK(rig.reaches(Phase::Searching));
+  CHECK(rig.s.log() == "start ");
 }
 
 TEST_CASE("firmware is found under either name, and not when half of it is missing") {

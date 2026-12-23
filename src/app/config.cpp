@@ -150,14 +150,28 @@ void Ui::config_dialog(const ConsoleStatus& console, const VideoStatus& picture)
       case Page::System:
         if (tab("System")) {
           ImGui::SeparatorText("Console");
+          int model = static_cast<int>(draft.console);
+          for (const ConsoleModel m : {ConsoleModel::Switch2, ConsoleModel::Switch}) {
+            if (m != ConsoleModel::Switch2) ImGui::SameLine();
+            ImGui::RadioButton(console_name(m), &model, static_cast<int>(m));
+          }
+          draft.console = static_cast<ConsoleModel>(model);
+          ImGui::TextDisabled("Each remembers its own pairing.");
+          ImGui::Spacing();
           ImGui::Checkbox("Connect, and wake the console, when Switchine starts", &draft.connect_at_start);
           ImGui::Spacing();
-          ImGui::TextUnformatted(console.paired ? "A console is paired." : "No console is paired yet.");
+          if (console.phase != Phase::Off && draft.console == settings.console) {
+            ImGui::TextUnformatted(console.paired ? "A console is paired." : "No console is paired yet.");
+          }
+          // It would pair the one in use, not the one just chosen here.
+          ImGui::BeginDisabled(draft.console != settings.console);
           if (ImGui::Button("Pair Console...")) {
             // One window at a time: this one closes, unsaved changes with it.
             ask_pair = true;
             ImGui::CloseCurrentPopup();
           }
+          ImGui::EndDisabled();
+          if (draft.console != settings.console) ImGui::TextDisabled("Apply first, to pair the other console.");
           ImGui::EndTabItem();
         }
         break;

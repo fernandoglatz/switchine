@@ -195,6 +195,7 @@ TEST_CASE("settings survive a round trip") {
   const fs::path file = dir.path / "deeper" / "settings.json";
   Settings s;
   s.camera = "USB Video";
+  s.console = ConsoleModel::Switch;
   s.volume = 0.25f;
   s.mapping.layout = ButtonLayout::Label;
   s.mapping.combos = true;
@@ -209,6 +210,7 @@ TEST_CASE("settings survive a round trip") {
   CHECK(warning.empty());
   CHECK(r.camera == "USB Video");
   CHECK(r.volume == 0.25f);
+  CHECK(r.console == ConsoleModel::Switch);
   CHECK(r.mapping.layout == ButtonLayout::Label);
   CHECK(r.mapping.combos);
   CHECK_FALSE(r.motion);
@@ -232,6 +234,7 @@ TEST_CASE("damaged settings give the defaults, and the file is kept") {
   const Settings s = load_settings(file, warning);
   CHECK(warning.empty());
   CHECK(s.volume == 1);
+  CHECK(s.console == ConsoleModel::Switch2);
   CHECK(s.camera.empty());
   CHECK(s.mapping.dead_zone == MappingOptions{}.dead_zone);
 }
