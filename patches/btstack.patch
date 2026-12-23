@@ -1,0 +1,35 @@
+diff --git a/platform/windows/hci_transport_h2_winusb.c b/platform/windows/hci_transport_h2_winusb.c
+index 8332a09..817b672 100644
+--- a/platform/windows/hci_transport_h2_winusb.c
++++ b/platform/windows/hci_transport_h2_winusb.c
+@@ -1326,7 +1326,7 @@ static int usb_send_cmd_packet(uint8_t *packet, int size){
+ 	WINUSB_SETUP_PACKET setup_packet;
+ 	memset(&setup_packet, 0, sizeof(setup_packet));
+     setup_packet.RequestType =  (UCHAR)((UCHAR) USB_REQUEST_TYPE_CLASS | (UCHAR) USB_RECIPIENT_DEVICE);
+-    setup_packet.Length = sizeof(size);
++    setup_packet.Length = (USHORT) size;
+ 	BOOL result = WinUsb_ControlTransfer(usb_interface_0_handle, setup_packet, packet, size,  NULL, &usb_overlapped_command_out);
+ 	if (!result) {
+ 		if (GetLastError() != ERROR_IO_PENDING) goto exit_on_error;
+diff --git a/src/hci.c b/src/hci.c
+index 9b16d90..362bdf2 100644
+--- a/src/hci.c
++++ b/src/hci.c
+@@ -928,8 +928,15 @@ static uint8_t hci_send_acl_packet_fragments(hci_connection_t *connection){
+     }
+ 
+ #ifdef ENABLE_LE_LIMIT_ACL_FRAGMENT_BY_MAX_OCTETS
+-    if (hci_is_le_connection(connection) && (connection->le_max_tx_octets < max_acl_data_packet_length)){
+-        max_acl_data_packet_length = connection->le_max_tx_octets;
++    if (hci_is_le_connection(connection)){
++        if (hci_stack->manufacturer == 0x005du
++            && hci_stack->le_data_packets_length == 27u
++            && connection->le_max_tx_octets > max_acl_data_packet_length
++            && connection->le_max_tx_octets <= hci_stack->acl_data_packet_length) {
++            max_acl_data_packet_length = connection->le_max_tx_octets;
++        } else if (connection->le_max_tx_octets < max_acl_data_packet_length){
++            max_acl_data_packet_length = connection->le_max_tx_octets;
++        }
+     }
+ #endif
+ 

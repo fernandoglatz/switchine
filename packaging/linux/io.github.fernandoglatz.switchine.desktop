@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Switchine
+Comment=Play a docked Switch 2 through a capture card
+Exec=switchine
+Categories=Game;
+Terminal=false

@@ -1,0 +1,118 @@
+# Builds the Windows installer and publishes it as a GitHub release.
+# Runs only when a version tag is pushed, e.g.:  git tag v0.1.0 && git push origin v0.1.0
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package (windows-x64)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # Windows Installer only takes numeric versions, so tags must look like v1.2.3.
+      - name: Configure with the version of the tag
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tags must look like v1.2.3 (got '$GITHUB_REF_NAME')"
+            exit 1
+          fi
+          cmake -B build -A x64 -DSWITCHINE_VERSION="$VERSION"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      # CPack makes .msi files with WiX Toolset 3.
+      - name: Ensure WiX Toolset 3
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            $find = { Get-ChildItem "${env:ProgramFiles(x86)}" -Filter "WiX Toolset v3*" -Directory -ErrorAction SilentlyContinue |
+              Sort-Object Name | Select-Object -Last 1 }
+            $wix = & $find
+            if (-not $wix) {
+              choco install wixtoolset --no-progress -y
+              $wix = & $find
+            }
+            if (-not $wix) { throw "WiX Toolset 3 not found after installation" }
+            "$($wix.FullName)\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      # The full path: Chocolatey has a cpack of its own.
+      - name: Package
+        shell: pwsh
+        run: |
+          $cpack = Join-Path (Split-Path (Get-Command cmake.exe).Source) "cpack.exe"
+          & $cpack --config build/CPackConfig.cmake -C Release -B release
+          if ($LASTEXITCODE) {
+            Get-Content release/_CPack_Packages/*/WIX/wix.log -ErrorAction SilentlyContinue
+            exit 1
+          }
+
+      - name: Install it, run it, remove it
+        shell: pwsh
+        run: |
+          $msi = (Get-Item release/*.msi).FullName
+          function Invoke-Checked($file, $arguments) {
+            $p = Start-Process $file $arguments -Wait -PassThru
+            if ($p.ExitCode) { throw "$file $arguments ended with $($p.ExitCode)" }
+          }
+          Invoke-Checked msiexec.exe "/i `"$msi`" /qn"
+          $folder = "$env:ProgramFiles\Switchine"
+          foreach ($name in "switchine.exe", "LICENSES.txt", "firmware\rtl8761bu_fw", "firmware\rtl8761bu_config") {
+            if (-not (Test-Path "$folder\$name")) { throw "$name was not installed" }
+          }
+          Invoke-Checked "$folder\switchine.exe" "--version"
+          Invoke-Checked msiexec.exe "/x `"$msi`" /qn"
+          if (Test-Path "$folder\switchine.exe") { throw "Uninstalling left the program behind" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: |
+            release/*.msi
+            release/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l release
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi

@@ -1,0 +1,358 @@
+diff --git a/src/core/btstack_ns2_runtime.cpp b/src/core/btstack_ns2_runtime.cpp
+index f8a997d..2188670 100644
+--- a/src/core/btstack_ns2_runtime.cpp
++++ b/src/core/btstack_ns2_runtime.cpp
+@@ -17,6 +17,7 @@
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstring>
++#include <ctime>
+ #include <deque>
+ #include <filesystem>
+ #include <iomanip>
+@@ -27,8 +28,12 @@
+ #include <utility>
+ #include <vector>
+ 
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
++#if defined(_WIN32)
+ #include <windows.h>
++#else
++#include <unistd.h>
++#endif
+ extern "C" {
+ #include "ble/att_db.h"
+ #include "ble/att_db_util.h"
+@@ -37,10 +42,15 @@ extern "C" {
+ #include "ble/sm.h"
+ #include "btstack.h"
+ #include "btstack_chipset_realtek.h"
+-#include "btstack_run_loop_windows.h"
+ #include "btstack_tlv.h"
+ #include "btstack_tlv_none.h"
++#if defined(_WIN32)
++#include "btstack_run_loop_windows.h"
+ #include "btstack_tlv_windows.h"
++#else
++#include "btstack_run_loop_posix.h"
++#include "btstack_tlv_posix.h"
++#endif
+ #include "gap.h"
+ #include "hci.h"
+ #include "hci_cmd.h"
+@@ -52,6 +62,39 @@ extern "C" {
+ namespace switch2con {
+ namespace {
+ 
++#if defined(SWITCH2CON_HAS_BTSTACK)
++// BTstack's platform layer: WinUSB on Windows, libusb and POSIX elsewhere.
++#if defined(_WIN32)
++using TlvContext = btstack_tlv_windows_t;
++const btstack_run_loop_t* platform_run_loop() { return btstack_run_loop_windows_get_instance(); }
++unsigned long process_id() { return GetCurrentProcessId(); }
++const btstack_tlv_t* open_tlv(TlvContext* context, const char* path) {
++  return btstack_tlv_windows_init_instance(context, path);
++}
++void close_tlv(TlvContext* context) {
++  if (context->file != INVALID_HANDLE_VALUE) {
++    CloseHandle(context->file);
++    context->file = INVALID_HANDLE_VALUE;
++  }
++  btstack_tlv_windows_deinit(context);
++}
++#else
++using TlvContext = btstack_tlv_posix_t;
++const btstack_run_loop_t* platform_run_loop() { return btstack_run_loop_posix_get_instance(); }
++unsigned long process_id() { return static_cast<unsigned long>(getpid()); }
++const btstack_tlv_t* open_tlv(TlvContext* context, const char* path) {
++  return btstack_tlv_posix_init_instance(context, path);
++}
++void close_tlv(TlvContext* context) {
++  if (context->file != nullptr) {
++    std::fclose(context->file);
++    context->file = nullptr;
++  }
++  btstack_tlv_posix_deinit(context);
++}
++#endif
++#endif
++
+ constexpr auto kStartTimeout = std::chrono::seconds(30);
+ constexpr int kDefaultWakeWatchdogMs = 10000;
+ constexpr std::size_t kRumbleQueueCapacity = 512;
+@@ -81,6 +124,13 @@ class StackLogFile {
+     GetLocalTime(&now);
+     std::snprintf(timestamp, sizeof(timestamp), "%04u-%02u-%02uT%02u:%02u:%02u.%03u",
+         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
++#else
++    timespec now{};
++    clock_gettime(CLOCK_REALTIME, &now);
++    tm local{};
++    localtime_r(&now.tv_sec, &local);
++    const std::size_t used = std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%S", &local);
++    std::snprintf(timestamp + used, sizeof(timestamp) - used, ".%03ld", now.tv_nsec / 1000000);
+ #endif
+     const int count = std::fprintf(file_, "[%s] %c %s\n", timestamp, level, message.c_str());
+     if (count > 0) bytes_ += static_cast<std::uint64_t>(count);
+@@ -179,7 +229,7 @@ bool validate_realtek_firmware_dir(const std::string& firmware_dir, std::string&
+   return true;
+ }
+ 
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+ 
+ constexpr std::uint16_t kHandleOffset = 0x0000;
+ constexpr std::uint16_t kInputValueHandle = kHandleOffset + 0x000e;
+@@ -365,7 +415,7 @@ struct BtstackNs2Runtime::Impl {
+   mutable std::mutex stack_errors_mutex;
+   std::deque<std::string> stack_errors;
+ 
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   btstack_packet_callback_registration_t hci_events{};
+   btstack_packet_callback_registration_t sm_events{};
+   btstack_context_callback_registration_t stop_callback{};
+@@ -376,8 +426,9 @@ struct BtstackNs2Runtime::Impl {
+   btstack_context_callback_registration_t input_callback{};
+   btstack_context_callback_registration_t command_callback{};
+   btstack_timer_source_t advertising_timer{};
++  btstack_timer_source_t stop_timer{};
+   btstack_timer_source_t advertising_wake_watchdog_timer{};
+-  btstack_tlv_windows_t tlv_context{};
++  TlvContext tlv_context{};
+   const btstack_tlv_t* tlv_impl = nullptr;
+   std::string tlv_path;
+   bool advertising_wake_watchdog_active = false;
+@@ -760,7 +811,7 @@ struct BtstackNs2Runtime::Impl {
+     return count;
+   }
+ 
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   static Impl* active() {
+     return static_cast<Impl*>(g_active.load());
+   }
+@@ -1207,10 +1258,10 @@ struct BtstackNs2Runtime::Impl {
+     g_active.store(this);
+     try {
+       g_stack_log.open(options.log_path);
+-      g_stack_log.write('S', "btstack runtime starting pid=" + std::to_string(GetCurrentProcessId()));
++      g_stack_log.write('S', "btstack runtime starting pid=" + std::to_string(process_id()));
+       hci_dump_init(hci_dump_instance());
+       btstack_memory_init();
+-      btstack_run_loop_init(btstack_run_loop_windows_get_instance());
++      btstack_run_loop_init(platform_run_loop());
+       run_loop_initialized = true;
+       hci_init(hci_transport_usb_instance(), nullptr);
+       hci_initialized = true;
+@@ -1218,6 +1269,8 @@ struct BtstackNs2Runtime::Impl {
+       setup_stack();
+       hci_power_control(HCI_POWER_ON);
+       btstack_run_loop_execute();
++      // Left open, the transport would not open again at the next start.
++      hci_transport_usb_instance()->close();
+     } catch (...) {
+       set_state("error", "BTstack runtime crashed during startup.");
+       std::lock_guard<std::mutex> lock(mutex);
+@@ -1351,11 +1404,7 @@ struct BtstackNs2Runtime::Impl {
+       start_requested = false;
+     }
+     if (tlv_impl) {
+-      if (tlv_context.file != INVALID_HANDLE_VALUE) {
+-        CloseHandle(tlv_context.file);
+-        tlv_context.file = INVALID_HANDLE_VALUE;
+-      }
+-      btstack_tlv_windows_deinit(&tlv_context);
++      close_tlv(&tlv_context);
+       tlv_impl = nullptr;
+     }
+     set_state("stopped");
+@@ -1446,12 +1495,22 @@ struct BtstackNs2Runtime::Impl {
+     return S2C_OK;
+   }
+ 
++  bool is_stop_requested() {
++    std::lock_guard<std::mutex> lock(mutex);
++    return stop_requested;
++  }
++
+   static void stop_on_btstack_thread(void* context) {
+     auto* self = static_cast<Impl*>(context);
+     self->stop_advertising_wake_watchdog();
+     gap_advertisements_enable(0);
++    // Powering off takes a few turns of the run loop: it is left when the stack
++    // says it is off, or after a second if it never does.
++    btstack_run_loop_set_timer_handler(&self->stop_timer, [](btstack_timer_source_t*) { btstack_run_loop_trigger_exit(); });
++    btstack_run_loop_set_timer(&self->stop_timer, 1000);
++    btstack_run_loop_add_timer(&self->stop_timer);
+     hci_power_control(HCI_POWER_OFF);
+-    btstack_run_loop_trigger_exit();
++    if (hci_get_state() == HCI_STATE_OFF) btstack_run_loop_trigger_exit();
+     self->record_event("stop_requested");
+   }
+ 
+@@ -1884,7 +1943,7 @@ struct BtstackNs2Runtime::Impl {
+           self->tlv_path = (tlv_dir / tlv_name).string();
+           self->record_event("tlv_path=" + self->tlv_path);
+ 
+-          self->tlv_impl = btstack_tlv_windows_init_instance(&self->tlv_context, self->tlv_path.c_str());
++          self->tlv_impl = open_tlv(&self->tlv_context, self->tlv_path.c_str());
+           btstack_tlv_set_instance(self->tlv_impl, &self->tlv_context);
+           le_device_db_tlv_configure(self->tlv_impl, &self->tlv_context);
+ 
+@@ -1913,6 +1972,7 @@ struct BtstackNs2Runtime::Impl {
+           self->complete_start(true);
+         } else if (btstack_event_state_get_state(packet) == HCI_STATE_OFF) {
+           self->record_event("hci_off");
++          if (self->is_stop_requested()) btstack_run_loop_trigger_exit();
+         }
+         break;
+       case HCI_EVENT_META_GAP:
+@@ -2134,7 +2194,7 @@ BtstackNs2Runtime::BtstackNs2Runtime(SessionOptions options)
+ BtstackNs2Runtime::~BtstackNs2Runtime() = default;
+ 
+ int BtstackNs2Runtime::start(std::string& error) {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   return impl_->start(error);
+ #else
+   error = "BTstack WinUSB runtime is not available in this build.";
+@@ -2143,7 +2203,7 @@ int BtstackNs2Runtime::start(std::string& error) {
+ }
+ 
+ int BtstackNs2Runtime::connect(bool arg_allow_pairing, bool arg_wake_console, int arg_wake_delay_ms, std::string& error) {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   if (!has_started()) {
+     {
+       std::lock_guard<std::mutex> lock(impl_->mutex);
+@@ -2164,7 +2224,7 @@ int BtstackNs2Runtime::connect(bool arg_allow_pairing, bool arg_wake_console, in
+ }
+ 
+ int BtstackNs2Runtime::pause(std::string& error) {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   return impl_->execute_control(Impl::ControlOp::Pause, false, false, 0, error);
+ #else
+   error = "BTstack WinUSB runtime is not available in this build.";
+@@ -2173,7 +2233,7 @@ int BtstackNs2Runtime::pause(std::string& error) {
+ }
+ 
+ int BtstackNs2Runtime::resume(bool allow_pairing, bool wake_console, int wake_delay_ms, std::string& error) {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   return impl_->execute_control(Impl::ControlOp::Resume, allow_pairing, wake_console, wake_delay_ms, error);
+ #else
+   error = "BTstack WinUSB runtime is not available in this build.";
+@@ -2182,7 +2242,7 @@ int BtstackNs2Runtime::resume(bool allow_pairing, bool wake_console, int wake_de
+ }
+ 
+ int BtstackNs2Runtime::wake(std::string& error) {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   return impl_->execute_control(Impl::ControlOp::Wake, false, true, 0, error);
+ #else
+   error = "BTstack WinUSB runtime is not available in this build.";
+@@ -2191,7 +2251,7 @@ int BtstackNs2Runtime::wake(std::string& error) {
+ }
+ 
+ int BtstackNs2Runtime::unpair(std::string& error) {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   if (!has_started()) {
+     return impl_->clear_offline_pairing_files(error);
+   }
+@@ -2203,7 +2263,7 @@ int BtstackNs2Runtime::unpair(std::string& error) {
+ }
+ 
+ void BtstackNs2Runtime::stop() {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   impl_->stop();
+ #endif
+ }
+@@ -2228,7 +2288,7 @@ int BtstackNs2Runtime::submit_input(
+     std::optional<int> lease_ms,
+     const std::string& source,
+     std::string& error) {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   return impl_->submit_input(input, lease_ms, source, error);
+ #else
+   error = "BTstack WinUSB runtime is not available in this build.";
+@@ -2237,7 +2297,7 @@ int BtstackNs2Runtime::submit_input(
+ }
+ 
+ int BtstackNs2Runtime::neutralize(std::string& error) {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   return impl_->neutralize(error);
+ #else
+   error = "BTstack WinUSB runtime is not available in this build.";
+@@ -2280,7 +2340,7 @@ std::string BtstackNs2Runtime::last_error() const {
+ }
+ 
+ bool BtstackNs2Runtime::is_available() noexcept {
+-#if defined(SWITCH2CON_HAS_BTSTACK) && defined(_WIN32)
++#if defined(SWITCH2CON_HAS_BTSTACK)
+   return true;
+ #else
+   return false;
+diff --git a/src/core/ns2_pro2_codec.cpp b/src/core/ns2_pro2_codec.cpp
+index 4697ff5..5904560 100644
+--- a/src/core/ns2_pro2_codec.cpp
++++ b/src/core/ns2_pro2_codec.cpp
+@@ -5,9 +5,11 @@
+ #include <cwchar>
+ #include <vector>
+ 
+-#ifdef __linux__
+-#include <openssl/evp.h>
+-#elif defined(_WIN32)
++#if !defined(_WIN32)
++extern "C" {
++#include "rijndael.h"
++}
++#else
+ #ifndef NOMINMAX
+ #define NOMINMAX
+ #endif
+@@ -129,19 +131,12 @@ bool aes128_ecb_encrypt(
+     const std::array<std::uint8_t, 16>& key,
+     const std::array<std::uint8_t, 16>& in,
+     std::array<std::uint8_t, 16>& out) {
+-#ifdef __linux__
+-  EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+-  if (!ctx) return false;
+-  int len = 0;
+-  int final_len = 0;
+-  const bool ok = EVP_EncryptInit_ex(ctx, EVP_aes_128_ecb(), nullptr, key.data(), nullptr) == 1
+-      && EVP_CIPHER_CTX_set_padding(ctx, 0) == 1
+-      && EVP_EncryptUpdate(ctx, out.data(), &len, in.data(), static_cast<int>(in.size())) == 1
+-      && EVP_EncryptFinal_ex(ctx, out.data() + len, &final_len) == 1
+-      && len + final_len == static_cast<int>(out.size());
+-  EVP_CIPHER_CTX_free(ctx);
+-  return ok;
+-#elif defined(_WIN32)
++#if !defined(_WIN32)
++  std::array<std::uint32_t, RKLENGTH(KEYBITS)> round_keys{};
++  const int rounds = rijndaelSetupEncrypt(round_keys.data(), key.data(), KEYBITS);
++  rijndaelEncrypt(round_keys.data(), rounds, in.data(), out.data());
++  return true;
++#else
+   BCRYPT_ALG_HANDLE algorithm = nullptr;
+   BCRYPT_KEY_HANDLE key_handle = nullptr;
+   DWORD object_length = 0;
+@@ -182,11 +177,6 @@ bool aes128_ecb_encrypt(
+   if (key_handle) BCryptDestroyKey(key_handle);
+   if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+   return ok;
+-#else
+-  (void)key;
+-  (void)in;
+-  (void)out;
+-  return false;
+ #endif
+ }
+ 

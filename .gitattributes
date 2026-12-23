@@ -1,0 +1,3 @@
+* text=auto
+# git apply needs these exactly as they are, on Windows too.
+*.patch -text
